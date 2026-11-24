@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -54,6 +55,8 @@ public class MCTSPlayer implements Player, Configurable {
     private ExecutorService workerPool;
 
     private MandatoryMovePlayer mandatoryMovePlayer;
+    // Mandatory moves in the current state, updated by mandatoryMovePlayer
+    private Set<Cell> mandatoryMoves = Set.of();
 
     public MCTSPlayer() {
         this(DEFAULT_PARAMS);
@@ -89,22 +92,9 @@ public class MCTSPlayer implements Player, Configurable {
 
         this.mandatoryMovePlayer = new MandatoryMovePlayer(1) {
             protected Cell planMove() {
-                var mandatoryMoves = getMandatoryMoves();
-                Cell bestMandatoryMove = null;
-                double maxReward = Double.NEGATIVE_INFINITY;
-                for (var cell : mandatoryMoves) {
-                    var moveNode = lastMove.findMoveTo(cell);
-                    if (moveNode != null && moveNode.getExpectedReward(mySide) > maxReward) {
-                        bestMandatoryMove = cell;
-                    }
-                }
-                if (bestMandatoryMove != null) {
-                    return bestMandatoryMove;
-                } else if (!mandatoryMoves.isEmpty()) {
-                    return mandatoryMoves.iterator().next();
-                } else {
-                    return null;
-                }
+                mandatoryMoves = getMandatoryMoves();
+                // Which of the mandatory moves to play is decided by MCTS in MCTSPlayer.planMove()
+                return null;
             }
 
             @Override
@@ -187,19 +177,19 @@ public class MCTSPlayer implements Player, Configurable {
     private MoveNode planMove() {
         planningStartTime = System.currentTimeMillis();
 
-        MoveNode bestMove = null;
-        MoveNode rolloutStartMove;
-
-        Cell mandatoryMove = mandatoryMovePlayer.move(currentState, opponentsLastMove);
-        boolean isMandatoryMove = mandatoryMove != null;
-
-        if (isMandatoryMove) {
-            bestMove = lastMove.findMoveTo(mandatoryMove);
-            // If we have a mandatory move, use the time to plan ahead from that state
-            rolloutStartMove = bestMove;
-        } else {
-            rolloutStartMove = lastMove;
+        mandatoryMovePlayer.move(currentState, opponentsLastMove);
+        List<MoveNode> mandatoryMoveNodes = new ArrayList<>();
+        for (Cell cell : mandatoryMoves) {
+            MoveNode moveNode = lastMove.findMoveTo(cell);
+            if (moveNode != null) {
+                mandatoryMoveNodes.add(moveNode);
+            }
         }
+        boolean isMandatoryMove = !mandatoryMoveNodes.isEmpty();
+
+        // If there are mandatory moves, search only among them: with one, the time is used to plan
+        // ahead from that state, with many, the simulations also tell which of them is the best.
+        final List<MoveNode> rolloutStartMoves = isMandatoryMove ? mandatoryMoveNodes : List.of(lastMove);
 
         planningRollouts.set(0);
         List<Future> results = new ArrayList<>();
@@ -207,7 +197,7 @@ public class MCTSPlayer implements Player, Configurable {
             Runnable task = () -> {
                 while (isThinkTimeLeft() && planningRollouts.get() < params.maxRolloutsNum) {
                     planningRollouts.incrementAndGet();
-                    runMctsIteration(rolloutStartMove);
+                    runMctsIteration(rolloutStartMoves);
                 }
             };
             results.add(workerPool.submit(task));
@@ -225,8 +215,14 @@ public class MCTSPlayer implements Player, Configurable {
             }
         }
 
-        if (!isMandatoryMove) {
-            bestMove = selectNextMoveBasedOnExpectedReward();
+        MoveNode bestMove;
+        if (mandatoryMoveNodes.size() == 1) {
+            bestMove = mandatoryMoveNodes.getFirst();
+        } else if (isMandatoryMove) {
+            bestMove = selectNextMoveBasedOnExpectedReward(
+                    Utils.max(mandatoryMoveNodes, node -> node.getExpectedReward(mySide)));
+        } else {
+            bestMove = selectNextMoveBasedOnExpectedReward(lastMove.getBestMoves());
         }
 
         LOGGER.info("{} rollouts in {} ms", planningRollouts, System.currentTimeMillis() - planningStartTime);
@@ -240,9 +236,9 @@ public class MCTSPlayer implements Player, Configurable {
         return (System.currentTimeMillis() - planningStartTime) < params.maxThinkTimeMillis;
     }
 
-    private void runMctsIteration(MoveNode startNode) {
+    private void runMctsIteration(List<MoveNode> startNodes) {
         // Selection and expansion
-        MoveNode selected = selectMctsMoveThreadSafe(startNode);
+        MoveNode selected = selectMctsMoveThreadSafe(startNodes);
 
         // Simulation and back-propagation
         LOGGER.trace("{} starts simulating games", Thread.currentThread());
@@ -256,18 +252,29 @@ public class MCTSPlayer implements Player, Configurable {
         }
     }
 
-    private MoveNode selectMctsMoveThreadSafe(MoveNode startNode) {
+    private MoveNode selectMctsMoveThreadSafe(List<MoveNode> startNodes) {
         LOGGER.trace("{} starts selecting node", Thread.currentThread());
         MoveNode selected;
         if (numPlanningThreads > 1) {
             synchronized (this) {
-                selected = selectMctsMove(startNode);
+                selected = selectMctsMove(selectStartNode(startNodes));
             }
         } else {
-            selected = selectMctsMove(startNode);
+            selected = selectMctsMove(selectStartNode(startNodes));
         }
         LOGGER.trace("{} selected node {}", Thread.currentThread(), selected);
         return selected;
+    }
+
+    /**
+     * Chooses where to start an iteration when the search is restricted to some of my next moves
+     * (sibling nodes), in the same way as selection chooses among the children of a node.
+     */
+    private MoveNode selectStartNode(List<MoveNode> startNodes) {
+        if (startNodes.size() == 1) {
+            return startNodes.getFirst();
+        }
+        return Utils.pickRandom(Utils.max(startNodes, node -> node.getExplorationScore(mySide)));
     }
 
     /**
@@ -365,10 +372,11 @@ public class MCTSPlayer implements Player, Configurable {
     }
 
 
-    private MoveNode selectNextMoveBasedOnExpectedReward() {
-        // These have the highest expected reward for me
-        List<MoveNode> candidates = lastMove.getBestMoves();
-
+    /**
+     * @param candidates
+     *  the moves that have the highest expected reward for me
+     */
+    private MoveNode selectNextMoveBasedOnExpectedReward(List<MoveNode> candidates) {
         if (candidates.size() == 1) {
             return candidates.getFirst();
         }

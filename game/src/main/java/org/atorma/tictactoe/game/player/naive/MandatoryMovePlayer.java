@@ -59,6 +59,12 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
             return mandatoryMoves;
         }
 
+        // The check below looks for sequences of length connectHowMany - 2, which would be
+        // single pieces in connect 3, making nearly every move look mandatory.
+        if (currentState.getConnectHowMany() < 4) {
+            return mandatoryMoves;
+        }
+
         // Can I make two sequences that can yield a victory on my third move
         // (e.g. two sequences of three cells with free ends in connect 5)?
         // Note that the victory may be delayed, but not prevented, by
