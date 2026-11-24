@@ -16,6 +16,8 @@
 
     <properties>
         <spring-boot.version>3.2.4</spring-boot.version>
+        <!-- JUnit tag(s) to run, override on the command line with e.g. -Dgroups=SlowTests -->
+        <groups>FastTests</groups>
     </properties>
 
     <dependencyManagement>
@@ -121,7 +123,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
-                    <groups>FastTests</groups>
+                    <groups>${groups}</groups>
                 </configuration>
             </plugin>
             <plugin>

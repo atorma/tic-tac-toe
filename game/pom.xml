@@ -14,6 +14,11 @@
 
     <name>Tic-tac-toe game library</name>
 
+    <properties>
+        <!-- JUnit tag(s) to run, override on the command line with e.g. -Dgroups=SlowTests -->
+        <groups>FastTests</groups>
+    </properties>
+
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -93,7 +98,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
-                    <groups>FastTests</groups>
+                    <groups>${groups}</groups>
                 </configuration>
             </plugin>
             <plugin>
