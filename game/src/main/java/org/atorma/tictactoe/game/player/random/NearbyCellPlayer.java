@@ -12,9 +12,13 @@ import java.util.Set;
  * Base class for players that restrict moves to cells that are close to occupied cells.
  */
 public abstract class NearbyCellPlayer implements Player {
+    private static final int UNKNOWN_PIECES = Integer.MIN_VALUE;
+
     private final int allowedDistance;
     protected GameState currentState;
     private NearbyEmptyCellTracker nearbyEmptyCellTracker;
+    // Number of pieces expected right after the move this player last returned
+    private int piecesAfterMyMove = UNKNOWN_PIECES;
 
     public NearbyCellPlayer(int allowedDistance) {
         if (allowedDistance <= 0) {
@@ -33,28 +37,44 @@ public abstract class NearbyCellPlayer implements Player {
 
     @Override
     public Cell move(GameState updatedState, Cell opponentsLastMove) {
-        if (this.currentState == null || this.currentState.getNumPieces() <= updatedState.getNumPieces()) {
-            this.currentState = updatedState;
-            startNewGame();
-        } else {
-            this.currentState = updatedState;
-        }
+        this.currentState = updatedState;
+        // Read once: in simulations the state object may be shared and mutated after this method returns.
+        int numPiecesNow = updatedState.getNumPieces();
 
-        if (opponentsLastMove != null) {
-           nearbyEmptyCellTracker.addOccupiedCell(updatedState, opponentsLastMove);
+        if (isContinuationOfMyLastMove(updatedState, numPiecesNow, opponentsLastMove)) {
+            nearbyEmptyCellTracker.addOccupiedCell(updatedState, opponentsLastMove);
+        } else {
+            // New game, first move, or a state the tracker cannot be updated to with one move
+            nearbyEmptyCellTracker = new NearbyEmptyCellTracker(updatedState, this.allowedDistance);
         }
 
         Cell myMove = planMove();
 
         if (myMove != null) {
             nearbyEmptyCellTracker.addOccupiedCell(updatedState, myMove);
+            piecesAfterMyMove = numPiecesNow + 1;
+        } else {
+            // The move actually played is unknown to the tracker, so rebuild next time
+            piecesAfterMyMove = UNKNOWN_PIECES;
         }
 
         return myMove;
     }
 
-    private void startNewGame() {
-        nearbyEmptyCellTracker = new NearbyEmptyCellTracker(currentState, this.allowedDistance);
+    /**
+     * The tracker can be updated incrementally only if exactly one move, the opponent's,
+     * has been made after the move this player returned last time. The state object may
+     * be the same mutated object on every call (simulations) and a player may be reused
+     * for several games, so a new game cannot be detected by comparing states. Instead,
+     * any other piece count means a new game (or an unknown history) and causes a rebuild.
+     * In particular, when consecutive games start from the same state, this player's first
+     * call in a new game always sees fewer pieces than {@code piecesAfterMyMove + 1}.
+     */
+    private boolean isContinuationOfMyLastMove(GameState updatedState, int numPiecesNow, Cell opponentsLastMove) {
+        return nearbyEmptyCellTracker != null
+                && opponentsLastMove != null
+                && numPiecesNow == piecesAfterMyMove + 1
+                && !updatedState.isAtEnd(); // A rebuilt tracker is empty at the end of a game
     }
 
     protected abstract Cell planMove();
