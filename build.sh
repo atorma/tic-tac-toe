@@ -17,6 +17,7 @@ npm run build
 cd ..
 
 docker build \
+  --platform linux/amd64 \
   -t tic-tac-toe-server \
   -t "$GCLOUD_REPOSITORY"/tic-tac-toe-server:"$(get_commit_hash)" \
   .
