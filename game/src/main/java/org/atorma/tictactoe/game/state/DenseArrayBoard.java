@@ -52,6 +52,11 @@ public class DenseArrayBoard implements Board {
         return board[getIndex(cell.row, cell.column)];
     }
 
+    @Override
+    public Piece get(int row, int col) {
+        return board[getIndex(row, col)];
+    }
+
     public void set(Cell cell, Piece piece) {
         int index = getIndex(cell.row, cell.column);
         if (piece != null && board[index] == null) {

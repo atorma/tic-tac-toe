@@ -90,7 +90,7 @@ public class GameState {
     }
 
     public Piece getPiece(int row, int col) {
-        return board.get(new Cell(row, col));
+        return board.get(row, col);
     }
 
     public Piece getPiece(Cell position) {
@@ -356,6 +356,74 @@ public class GameState {
         Sequence sequence = new Sequence(first, last);
         updatedSequences.add(sequence);
         recordSequence(piece, sequence);
+    }
+
+
+    /**
+     * Finds the sequences that would cross the given cell if {@code piece} were placed there,
+     * without modifying this state and without allocating.
+     * <p>
+     * For an empty cell, the sequences are the same as {@code next(cell).getUpdatedSequences()}
+     * when {@code piece} is the next player (see {@link SequenceProbe#toSequenceSet()}). The cell
+     * itself is not read, so the result for an occupied cell is as if its piece were replaced.
+     *
+     * @param row
+     *  row of the cell, must be on the board
+     * @param col
+     *  column of the cell, must be on the board
+     * @param piece
+     *  piece to place, not null
+     * @param result
+     *  object to write the result to, overwriting earlier contents
+     * @return
+     *  {@code result}
+     */
+    public SequenceProbe probe(int row, int col, Piece piece, SequenceProbe result) {
+        int rows = board.getNumRows();
+        int cols = board.getNumCols();
+        result.row = row;
+        result.col = col;
+
+        for (int d = 0; d < SequenceProbe.NUM_DIRECTIONS; d++) {
+            int dr = SequenceProbe.ROW_STEP[d];
+            int dc = SequenceProbe.COL_STEP[d];
+
+            int count = 0;
+            boolean free = false;
+            int r = row + dr;
+            int c = col + dc;
+            while (r >= 0 && r < rows && c >= 0 && c < cols) {
+                Piece p = board.get(r, c);
+                if (p != piece) {
+                    free = p == null;
+                    break;
+                }
+                count++;
+                r += dr;
+                c += dc;
+            }
+            result.after[d] = count;
+            result.freeAfter[d] = free;
+
+            count = 0;
+            free = false;
+            r = row - dr;
+            c = col - dc;
+            while (r >= 0 && r < rows && c >= 0 && c < cols) {
+                Piece p = board.get(r, c);
+                if (p != piece) {
+                    free = p == null;
+                    break;
+                }
+                count++;
+                r -= dr;
+                c -= dc;
+            }
+            result.before[d] = count;
+            result.freeBefore[d] = free;
+        }
+
+        return result;
     }
 
 

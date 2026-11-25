@@ -1,0 +1,120 @@
+package org.atorma.tictactoe.game.state;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+/** Generators of reproducible game positions for tests. All returned states are independent copies. */
+public final class TestPositions {
+
+    private TestPositions() {
+    }
+
+    public static GameState emptyState(int size, int connect) {
+        return GameState.builder()
+                .setBoard(new Piece[size][size])
+                .setConnectHowMany(connect)
+                .setNextPlayer(Piece.X)
+                .build();
+    }
+
+    /**
+     * Plays a game where every move is a random empty cell next to an occupied cell
+     * (the first move is a random cell) and returns the states before each move,
+     * i.e. all states of the game that are not at the end.
+     */
+    public static List<GameState> randomNearbyGame(int size, int connect, Random random) {
+        List<GameState> states = new ArrayList<>();
+        GameState state = emptyState(size, connect);
+        while (!state.isAtEnd()) {
+            states.add(state.getCopy());
+            state.update(randomNearbyMove(state, random));
+        }
+        return states;
+    }
+
+    /** A random empty cell next to an occupied cell, or any random empty cell if there are none. */
+    public static Cell randomNearbyMove(GameState state, Random random) {
+        List<Cell> nearby = new ArrayList<>(emptyCellsNextToOccupied(state));
+        if (nearby.isEmpty()) {
+            return state.getAllowedMoves().get(random.nextInt(state.getAllowedMoves().size()));
+        }
+        return nearby.get(random.nextInt(nearby.size()));
+    }
+
+    /** Empty cells next to occupied cells in row-major order. */
+    public static List<Cell> emptyCellsNextToOccupied(GameState state) {
+        List<Cell> cells = new ArrayList<>();
+        for (int r = 0; r < state.getBoardRows(); r++) {
+            for (int c = 0; c < state.getBoardCols(); c++) {
+                if (state.getPiece(r, c) == null && hasOccupiedNeighbour(state, r, c)) {
+                    cells.add(new Cell(r, c));
+                }
+            }
+        }
+        return cells;
+    }
+
+    private static boolean hasOccupiedNeighbour(GameState state, int row, int col) {
+        for (int dr = -1; dr <= 1; dr++) {
+            for (int dc = -1; dc <= 1; dc++) {
+                int r = row + dr;
+                int c = col + dc;
+                if ((dr != 0 || dc != 0) && r >= 0 && r < state.getBoardRows() && c >= 0 && c < state.getBoardCols()
+                        && state.getPiece(r, c) != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Places pieces X, O, X, ... on random cells anywhere on the board, skipping cells where the piece would win,
+     * until there are {@code numPieces} pieces. Returns null if no non-winning move was left before that.
+     */
+    public static GameState randomFill(int size, int connect, int numPieces, Random random) {
+        GameState state = emptyState(size, connect);
+        while (state.getNumPieces() < numPieces) {
+            List<Cell> moves = new ArrayList<>(state.getAllowedMoves());
+            Collections.shuffle(moves, random);
+            Cell nonWinning = null;
+            for (Cell move : moves) {
+                if (state.next(move).getWinner() == null) {
+                    nonWinning = move;
+                    break;
+                }
+            }
+            if (nonWinning == null) {
+                return null;
+            }
+            state.update(nonWinning);
+        }
+        return state.isAtEnd() ? null : state;
+    }
+
+    /** All states reachable from the empty board that are not at the end, each once. */
+    public static List<GameState> allNonEndStates(int size, int connect) {
+        List<GameState> result = new ArrayList<>();
+        collect(emptyState(size, connect), new HashSet<>(), result);
+        return result;
+    }
+
+    private static void collect(GameState state, Set<String> seen, List<GameState> result) {
+        if (state.isAtEnd() || !seen.add(state.getStringRepresentation() + state.getNextPlayer())) {
+            return;
+        }
+        result.add(state);
+        for (Cell move : state.getAllowedMoves()) {
+            collect(state.next(move), seen, result);
+        }
+    }
+
+    /** The same position with the given side to move. */
+    public static GameState withNextPlayer(GameState state, Piece nextPlayer) {
+        return GameState.builder().setTemplate(state).setNextPlayer(nextPlayer).build();
+    }
+}

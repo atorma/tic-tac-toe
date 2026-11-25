@@ -7,7 +7,8 @@ import org.atorma.tictactoe.game.Simulator;
 import org.atorma.tictactoe.game.Utils;
 import org.atorma.tictactoe.game.player.Configurable;
 import org.atorma.tictactoe.game.player.Player;
-import org.atorma.tictactoe.game.player.naive.MandatoryMovePlayer;
+import org.atorma.tictactoe.game.player.NearbyEmptyCellTracker;
+import org.atorma.tictactoe.game.player.naive.MandatoryMoves;
 import org.atorma.tictactoe.game.player.naive.NaivePlayer;
 import org.atorma.tictactoe.game.player.random.RandomNearbyPlayer;
 import org.atorma.tictactoe.game.player.random.RandomPlayer;
@@ -54,10 +55,6 @@ public class MCTSPlayer implements Player, Configurable {
     private int numPlanningThreads;
     private ExecutorService workerPool;
 
-    private MandatoryMovePlayer mandatoryMovePlayer;
-    // Mandatory moves in the current state, updated by mandatoryMovePlayer
-    private Set<Cell> mandatoryMoves = Set.of();
-
     public MCTSPlayer() {
         this(DEFAULT_PARAMS);
     }
@@ -89,23 +86,6 @@ public class MCTSPlayer implements Player, Configurable {
         this.numPlanningThreads = Optional.ofNullable(incoming.numPlanningThreads)
                 .orElse(Runtime.getRuntime().availableProcessors());
         this.workerPool = Executors.newFixedThreadPool(numPlanningThreads);
-
-        this.mandatoryMovePlayer = new MandatoryMovePlayer(1) {
-            protected Cell planMove() {
-                mandatoryMoves = getMandatoryMoves();
-                // Which of the mandatory moves to play is decided by MCTS in MCTSPlayer.planMove()
-                return null;
-            }
-
-            @Override
-            public void setPiece(Piece p) {
-            }
-
-            @Override
-            public Piece getPiece() {
-                return MCTSPlayer.this.getPiece();
-            }
-        };
 
         LOGGER.info("Configuration: {}", params);
         LOGGER.info("Planning threads: {}", numPlanningThreads);
@@ -177,7 +157,9 @@ public class MCTSPlayer implements Player, Configurable {
     private MoveNode planMove() {
         planningStartTime = System.currentTimeMillis();
 
-        mandatoryMovePlayer.move(currentState, opponentsLastMove);
+        // Which of the mandatory moves to play, if there are several, is decided by MCTS below
+        Set<Cell> mandatoryMoves = MandatoryMoves.find(currentState, mySide,
+                new NearbyEmptyCellTracker(currentState, 1).getEmptyCellsNearOccupied());
         List<MoveNode> mandatoryMoveNodes = new ArrayList<>();
         for (Cell cell : mandatoryMoves) {
             MoveNode moveNode = lastMove.findMoveTo(cell);
