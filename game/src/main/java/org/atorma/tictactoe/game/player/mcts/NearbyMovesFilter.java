@@ -28,7 +28,7 @@ public class NearbyMovesFilter implements MoveFilter {
         for (var row = minRow; row <= maxRow; row++) {
             for (var col = minCol; col <= maxCol; col++) {
                 if (gameState.getPiece(row, col) != null
-                        && Cell.getDistance(move, new Cell(row, col)) <= maxDistance) {
+                        && Cell.getDistance(move, Cell.of(row, col)) <= maxDistance) {
                     return true;
                 }
             }

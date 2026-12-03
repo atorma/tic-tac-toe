@@ -13,11 +13,13 @@ public class GameState {
     private int connectHowMany;
     private Board board;
     private Piece nextPlayer;
+    // Allowed moves sorted by row, then column, computed when first asked for; not copied by getCopy()
     private List<Cell> allowedMoves;
+    private List<Cell> allowedMovesView;
     private Sequence longestSequenceX;
     private Sequence longestSequenceO;
-    private Set<Sequence> updatedSequences = new HashSet<>(4);
-    private Map<Piece, List<Sequence>> allSequences;
+    // The move of the last update, null if none; see getUpdatedSequences()
+    private Cell lastUpdate;
 
 
     public static Builder builder() {
@@ -50,15 +52,15 @@ public class GameState {
             throw new IllegalArgumentException("Illegal move: " + position);
         }
 
-        board.set(position, nextPlayer);
+        Piece piece = nextPlayer;
+        board.set(position, piece);
 
-        nextPlayer = nextPlayer.other();
+        nextPlayer = piece.other();
 
-        findSequencesThatCrossCell(position);
+        findSequencesThatCrossCell(position, piece);
 
         if (allowedMoves != null) {
-            int positionIndex = Collections.binarySearch(allowedMoves, position, new CellRowOrderComparator());
-            allowedMoves.remove(positionIndex);
+            allowedMoves.remove(indexOfAllowedMove(position));
         }
     }
 
@@ -137,27 +139,53 @@ public class GameState {
         if (isAtEnd()) {
             return Collections.emptyList();
         }
-        if (allowedMoves == null) {
+        List<Cell> view = allowedMovesView;
+        if (view == null) {
             checkAllowedMoves();
+            view = allowedMovesView;
         }
-        return Collections.unmodifiableList(allowedMoves);
+        return view;
+    }
+
+    /**
+     * Same as {@code Collections.binarySearch(allowedMoves, position, new CellRowOrderComparator())},
+     * comparing the cells' row-major board indices.
+     */
+    private int indexOfAllowedMove(Cell position) {
+        int cols = getBoardCols();
+        int key = position.row * cols + position.column;
+        int low = 0;
+        int high = allowedMoves.size() - 1;
+        while (low <= high) {
+            int mid = (low + high) >>> 1;
+            Cell cell = allowedMoves.get(mid);
+            int midKey = cell.row * cols + cell.column;
+            if (midKey < key) {
+                low = mid + 1;
+            } else if (midKey > key) {
+                high = mid - 1;
+            } else {
+                return mid;
+            }
+        }
+        return -(low + 1);
     }
 
     private void checkAllowedMoves() {
-        allowedMoves = new ArrayList<>(getBoardRows()*getBoardCols() - getNumPieces());
+        List<Cell> moves = new ArrayList<>(getBoardRows()*getBoardCols() - getNumPieces());
 
-        if (getWinner() != null) {
-            return;
-        }
-
-        for (int i = 0; i < getBoardRows(); i++) {
-            for (int j = 0; j <getBoardCols(); j++) {
-                Cell cell = new Cell(i, j);
-                if (board.get(cell) == null) {
-                    allowedMoves.add(cell);
+        if (getWinner() == null) {
+            for (int i = 0; i < getBoardRows(); i++) {
+                for (int j = 0; j < getBoardCols(); j++) {
+                    if (board.get(i, j) == null) {
+                        moves.add(Cell.of(i, j));
+                    }
                 }
             }
         }
+
+        allowedMoves = moves;
+        allowedMovesView = Collections.unmodifiableList(moves);
     }
 
 
@@ -192,10 +220,18 @@ public class GameState {
      * Returns sequences that were updated as a result of the previous move.
      *
      * @return
-     *  sequences updated in the previous move, empty list of no previous move
+     *  sequences updated in the previous move; empty if this state object has not been updated with a move,
+     *  e.g. a newly built, copied or deserialized state
      */
     public Set<Sequence> getUpdatedSequences() {
-        return Collections.unmodifiableSet(updatedSequences);
+        if (lastUpdate == null) {
+            return Set.of();
+        }
+        // The board has not changed since the move
+        int row = lastUpdate.row;
+        int col = lastUpdate.column;
+        SequenceProbe probe = probe(row, col, board.get(row, col), new SequenceProbe());
+        return Collections.unmodifiableSet(probe.toSequenceSet());
     }
 
     public Sequence getLongestSequence(Piece player) {
@@ -208,108 +244,171 @@ public class GameState {
         }
     }
 
+    /**
+     * Finds all sequences by going through the entire board. As a side effect, the longest sequences
+     * returned by {@link #getLongestSequence(Piece)} are recomputed, which may select a different one
+     * among equally long sequences than before.
+     *
+     * @return
+     *  the sequences of each side, in the order of the board scan (see {@link #findSequencesFromScratch})
+     */
     public Map<Piece, List<Sequence>> getAllSequences() {
-        allSequences = new HashMap<>();
+        Map<Piece, List<Sequence>> allSequences = new HashMap<>();
         for (Piece piece : Piece.values()) {
             allSequences.put(piece, new ArrayList<>());
         }
-        findSequencesFromScratch();
-        Map<Piece, List<Sequence>> retVal = allSequences;
-        allSequences = null; // to prevent high memory consumption in case GameStates are stored
-        return retVal;
+        Scan scan = new Scan();
+        scan.allSequences = allSequences;
+        findSequencesFromScratch(scan);
+        return allSequences;
     }
 
     /**
-     * Finds longest sequences by going through the entire game board (4 times).
-     * If {@link #allSequences} is not null, finds also all sequences.
+     * Returns the longest of the given side's sequences that has a free end, i.e. an empty cell on the board right
+     * before its start or right after its end along its direction (for a one-cell sequence, any empty neighbouring
+     * cell). Among equally long such sequences, returns the first one in {@link #getAllSequences()}, so the result
+     * is the first sequence with a free end in that list sorted by decreasing length with a stable sort.
+     * <p>
+     * Like {@link #getAllSequences()}, this goes through the entire board and recomputes the longest sequences
+     * of both sides, but allocates only the sequences it keeps.
      *
-     * @see #findSequencesThatCrossCell(Cell)
+     * @return
+     *  the sequence, or null if the side has no sequence with a free end
      */
-    private void findSequencesFromScratch() {
-        initLongestSequences();
-
-        int checked = 0;
-        for (int i = 0; i < getBoardRows(); i++) {
-            HorizontalIterator iter = new HorizontalIterator(i, -1);
-            checked += findSequencesInLine(iter);
+    public Sequence findLongestSequenceWithFreeEnd(Piece piece) {
+        if (piece == null) {
+            throw new NullPointerException("Null piece");
         }
-        assert checked == getBoardRows()*getBoardCols();
-
-        checked = 0;
-        for (int j = 0; j < getBoardCols(); j++) {
-            VerticalIterator iter = new VerticalIterator(-1, j);
-            checked += findSequencesInLine(iter);
-        }
-        assert checked == getBoardRows()*getBoardCols();
-
-        checked = 0;
-        for (int j = 0; j < getBoardCols(); j++) { // Upper half
-            LeftRightDiagonalIterator iter = new LeftRightDiagonalIterator(-1, j-1);
-            checked += findSequencesInLine(iter);
-        }
-        for (int i = 1; i < getBoardRows(); i++) { // Lower half
-            LeftRightDiagonalIterator iter = new LeftRightDiagonalIterator(i-1, -1);
-            checked += findSequencesInLine(iter);
-        }
-        assert checked == getBoardRows()*getBoardCols();
-
-        checked = 0;
-        for (int j = getBoardCols() - 1; j >= 0; j--) { // Upper half
-            RightLeftDiagonalIterator iter = new RightLeftDiagonalIterator(-1, j+1);
-            checked += findSequencesInLine(iter);
-        }
-        for (int i = 1; i < getBoardRows(); i++) { // Lower half
-            RightLeftDiagonalIterator iter = new RightLeftDiagonalIterator(i-1, getBoardCols());
-            checked += findSequencesInLine(iter);
-        }
-        assert checked == getBoardRows()*getBoardCols();
-
+        Scan scan = new Scan();
+        scan.freeEndPiece = piece;
+        findSequencesFromScratch(scan);
+        return scan.longestWithFreeEnd;
     }
 
-    private void initLongestSequences() {
+    /** What to collect in {@link #findSequencesFromScratch(Scan)} besides the longest sequences. */
+    private static final class Scan {
+        // If not null, collects all sequences
+        Map<Piece, List<Sequence>> allSequences;
+        // If not null, finds this side's longest sequence with a free end
+        Piece freeEndPiece;
+        Sequence longestWithFreeEnd;
+        int longestWithFreeEndLength;
+    }
+
+    private void findSequencesFromScratch() {
+        findSequencesFromScratch(new Scan());
+    }
+
+    /**
+     * Finds the longest sequences by going through the entire game board (4 times): rows from the top, each left
+     * to right; columns from the left, each top down; upper left to lower right diagonals starting from the top row
+     * left to right, then from the left column top down; upper right to lower left diagonals starting from the top
+     * row right to left, then from the right column top down. Of equally long sequences, the first one found is kept.
+     *
+     * @see #findSequencesThatCrossCell(Cell, Piece)
+     */
+    private void findSequencesFromScratch(Scan scan) {
         longestSequenceX = new Sequence(null, null);
         longestSequenceO = new Sequence(null, null);
+        int rows = getBoardRows();
+        int cols = getBoardCols();
+
+        for (int i = 0; i < rows; i++) {
+            findSequencesInLine(i, 0, HORIZONTAL, cols, scan);
+        }
+        for (int j = 0; j < cols; j++) {
+            findSequencesInLine(0, j, VERTICAL, rows, scan);
+        }
+        for (int j = 0; j < cols; j++) { // Upper half
+            findSequencesInLine(0, j, LEFT_RIGHT_DIAGONAL, Math.min(rows, cols - j), scan);
+        }
+        for (int i = 1; i < rows; i++) { // Lower half
+            findSequencesInLine(i, 0, LEFT_RIGHT_DIAGONAL, Math.min(rows - i, cols), scan);
+        }
+        for (int j = cols - 1; j >= 0; j--) { // Upper half
+            findSequencesInLine(0, j, RIGHT_LEFT_DIAGONAL, Math.min(rows, j + 1), scan);
+        }
+        for (int i = 1; i < rows; i++) { // Lower half
+            findSequencesInLine(i, cols - 1, RIGHT_LEFT_DIAGONAL, Math.min(rows - i, cols), scan);
+        }
     }
 
-    private int findSequencesInLine(Iterator<Cell> lineIterator) {
-        Cell start = lineIterator.next();
-        Cell prev;
-        Cell end = start;
-        Piece current = board.get(start);
-        int checked = 1;
+    private static final int HORIZONTAL = Sequence.Direction.HORIZONTAL.ordinal();
+    private static final int VERTICAL = Sequence.Direction.VERTICAL.ordinal();
+    private static final int LEFT_RIGHT_DIAGONAL = Sequence.Direction.LEFT_RIGHT_DIAGONAL.ordinal();
+    private static final int RIGHT_LEFT_DIAGONAL = Sequence.Direction.RIGHT_LEFT_DIAGONAL.ordinal();
 
-        while (lineIterator.hasNext()) {
-            prev = end;
-            end = lineIterator.next();
-            Piece piece = board.get(end);
+    /** Records the sequences on the line of {@code length} cells from (row, col) in direction {@code d}. */
+    private void findSequencesInLine(int row, int col, int d, int length, Scan scan) {
+        int dr = SequenceProbe.ROW_STEP[d];
+        int dc = SequenceProbe.COL_STEP[d];
+        int start = 0;
+        Piece current = board.get(row, col);
+        for (int k = 1; k < length; k++) {
+            Piece piece = board.get(row + k * dr, col + k * dc);
             if (piece != current) {
-                recordSequence(current, new Sequence(start, prev));
-                start = end;
+                recordSequence(current, row + start * dr, col + start * dc, d, k - start, scan);
+                start = k;
                 current = piece;
             }
-            checked++;
         }
-        recordSequence(current, new Sequence(start, end));
-
-        return checked;
+        recordSequence(current, row + start * dr, col + start * dc, d, length - start, scan);
     }
 
-    private void recordSequence(Piece piece, Sequence sequence) {
+    private void recordSequence(Piece piece, int row, int col, int d, int length, Scan scan) {
         if (piece == null) return;
 
+        Sequence sequence = null;
         if (piece == Piece.X) {
-            if (longestSequenceX.getLength() < sequence.getLength()) {
+            if (longestSequenceX.getLength() < length) {
+                sequence = newSequence(row, col, d, length);
                 longestSequenceX = sequence;
             }
         } else {
-            if (longestSequenceO.getLength() < sequence.getLength()) {
+            if (longestSequenceO.getLength() < length) {
+                sequence = newSequence(row, col, d, length);
                 longestSequenceO = sequence;
             }
         }
 
-        if (allSequences != null) {
-            allSequences.get(piece).add(sequence);
+        if (scan.allSequences != null) {
+            if (sequence == null) {
+                sequence = newSequence(row, col, d, length);
+            }
+            scan.allSequences.get(piece).add(sequence);
         }
+
+        if (piece == scan.freeEndPiece && length > scan.longestWithFreeEndLength && hasFreeEnd(row, col, d, length)) {
+            scan.longestWithFreeEnd = sequence != null ? sequence : newSequence(row, col, d, length);
+            scan.longestWithFreeEndLength = length;
+        }
+    }
+
+    private static Sequence newSequence(int row, int col, int d, int length) {
+        int steps = length - 1;
+        return new Sequence(Cell.of(row, col),
+                Cell.of(row + steps * SequenceProbe.ROW_STEP[d], col + steps * SequenceProbe.COL_STEP[d]));
+    }
+
+    /** See {@link #findLongestSequenceWithFreeEnd(Piece)}. */
+    private boolean hasFreeEnd(int row, int col, int d, int length) {
+        if (length == 1) {
+            for (int dr = -1; dr <= 1; dr++) {
+                for (int dc = -1; dc <= 1; dc++) {
+                    if ((dr != 0 || dc != 0) && isEmptyCell(row + dr, col + dc)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        int dr = SequenceProbe.ROW_STEP[d];
+        int dc = SequenceProbe.COL_STEP[d];
+        return isEmptyCell(row - dr, col - dc) || isEmptyCell(row + length * dr, col + length * dc);
+    }
+
+    private boolean isEmptyCell(int row, int col) {
+        return row >= 0 && row < board.getNumRows() && col >= 0 && col < board.getNumCols() && board.get(row, col) == null;
     }
 
 
@@ -321,41 +420,47 @@ public class GameState {
      * @param lastMove
      *  an updated cell (all found sequences cross this cell)
      */
-    private void findSequencesThatCrossCell(Cell lastMove) {
-        updatedSequences.clear();
-        findSequencesThatCrossCell(lastMove, Sequence.Direction.HORIZONTAL);
-        findSequencesThatCrossCell(lastMove, Sequence.Direction.VERTICAL);
-        findSequencesThatCrossCell(lastMove, Sequence.Direction.LEFT_RIGHT_DIAGONAL);
-        findSequencesThatCrossCell(lastMove, Sequence.Direction.RIGHT_LEFT_DIAGONAL);
+    private void findSequencesThatCrossCell(Cell lastMove, Piece piece) {
+        int row = lastMove.row;
+        int col = lastMove.column;
+        Sequence longest = piece == Piece.X ? longestSequenceX : longestSequenceO;
+
+        // Directions in the order of Sequence.Direction; a sequence replaces the longest one only if strictly
+        // longer, so on ties the first direction wins
+        for (int d = 0; d < SequenceProbe.NUM_DIRECTIONS; d++) {
+            int dr = SequenceProbe.ROW_STEP[d];
+            int dc = SequenceProbe.COL_STEP[d];
+            int after = countPieces(row, col, dr, dc, piece);
+            int before = countPieces(row, col, -dr, -dc, piece);
+            int length = before + after + 1;
+            if (longest.getLength() < length) {
+                longest = new Sequence(Cell.of(row - before * dr, col - before * dc),
+                        Cell.of(row + after * dr, col + after * dc));
+            }
+        }
+
+        if (piece == Piece.X) {
+            longestSequenceX = longest;
+        } else {
+            longestSequenceO = longest;
+        }
+
+        lastUpdate = lastMove;
     }
 
-    private void findSequencesThatCrossCell(Cell lastMove, Sequence.Direction direction) {
-        ListIterator<Cell> iter1 = getIterator(lastMove, direction);
-        ListIterator<Cell> iter2 = getIterator(lastMove, direction);
-
-        Piece piece = board.get(lastMove);
-
-        Cell last = lastMove;
-        while (iter1.hasNext()) {
-            Cell next = iter1.next();
-            if (board.get(next) != piece) {
-                break;
-            }
-            last = next;
+    /** Number of consecutive cells with {@code piece} from the cell next to (row, col) in direction (dr, dc). */
+    private int countPieces(int row, int col, int dr, int dc, Piece piece) {
+        int rows = board.getNumRows();
+        int cols = board.getNumCols();
+        int count = 0;
+        int r = row + dr;
+        int c = col + dc;
+        while (r >= 0 && r < rows && c >= 0 && c < cols && board.get(r, c) == piece) {
+            count++;
+            r += dr;
+            c += dc;
         }
-
-        Cell first = lastMove;
-        while (iter2.hasPrevious()) {
-            Cell prev = iter2.previous();
-            if (board.get(prev) != piece) {
-                break;
-            }
-            first = prev;
-        }
-
-        Sequence sequence = new Sequence(first, last);
-        updatedSequences.add(sequence);
-        recordSequence(piece, sequence);
+        return count;
     }
 
 
@@ -469,7 +574,7 @@ public class GameState {
 
     @JsonValue
     public GameStateDTO toDTO() {
-        return new GameStateDTO(this.connectHowMany, this.board, this.nextPlayer, this.updatedSequences);
+        return new GameStateDTO(this.connectHowMany, this.board, this.nextPlayer);
     }
 
     @JsonCreator
@@ -477,7 +582,6 @@ public class GameState {
         this.connectHowMany = gameStateDTO.connectHowMany();
         this.board = gameStateDTO.board();
         this.nextPlayer = gameStateDTO.nextPlayer();
-        this.updatedSequences = gameStateDTO.updatedSequences();
         this.findSequencesFromScratch();
     }
 

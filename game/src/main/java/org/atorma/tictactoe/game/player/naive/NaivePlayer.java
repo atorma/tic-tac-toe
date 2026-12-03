@@ -56,14 +56,17 @@ public class NaivePlayer extends MandatoryMovePlayer implements Player {
         }
     }
 
+    /**
+     * A free end of my longest sequence that has free ends. Same as picking from the free ends of the first
+     * sequence with free ends in {@code currentState.getAllSequences().get(mySide)} sorted by decreasing length,
+     * including the side effect of recomputing the longest sequences in {@code currentState}.
+     */
     private Optional<Cell> getMoveElongatingNextLongestSequence() {
-        List<Sequence> mySequences = currentState.getAllSequences().get(mySide);
-        return mySequences.stream()
-                .sorted((o1, o2) -> o2.getLength() - o1.getLength())
-                .map(sequence -> getFreeSequenceEnds(currentState, sequence))
-                .filter(sequenceEnds -> !sequenceEnds.isEmpty())
-                .findFirst()
-                .map(Utils::pickRandom);
+        Sequence sequence = currentState.findLongestSequenceWithFreeEnd(mySide);
+        if (sequence == null) {
+            return Optional.empty();
+        }
+        return Optional.of(Utils.pickRandom(getFreeSequenceEnds(currentState, sequence)));
     }
 
     private Cell getRandomAllowedMove() {

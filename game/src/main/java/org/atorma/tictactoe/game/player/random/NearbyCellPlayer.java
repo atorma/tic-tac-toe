@@ -35,6 +35,19 @@ public abstract class NearbyCellPlayer implements Player {
         return nearbyEmptyCellTracker == null ? Collections.emptySet() : nearbyEmptyCellTracker.getEmptyCellsNearOccupied();
     }
 
+    /** Same as {@code getEmptyCellsNearOccupied().size()}. */
+    protected int getNumEmptyCellsNearOccupied() {
+        return nearbyEmptyCellTracker == null ? 0 : nearbyEmptyCellTracker.getNumEmptyCellsNearOccupied();
+    }
+
+    /** Same as {@code new ArrayList<>(getEmptyCellsNearOccupied()).get(index)}, without copying the cells. */
+    protected Cell getEmptyCellNearOccupied(int index) {
+        if (nearbyEmptyCellTracker == null) {
+            throw new IndexOutOfBoundsException("Index " + index + ", size 0");
+        }
+        return nearbyEmptyCellTracker.getEmptyCellNearOccupied(index);
+    }
+
     @Override
     public Cell move(GameState updatedState, Cell opponentsLastMove) {
         this.currentState = updatedState;
@@ -45,7 +58,7 @@ public abstract class NearbyCellPlayer implements Player {
             nearbyEmptyCellTracker.addOccupiedCell(updatedState, opponentsLastMove);
         } else {
             // New game, first move, or a state the tracker cannot be updated to with one move
-            nearbyEmptyCellTracker = new NearbyEmptyCellTracker(updatedState, this.allowedDistance);
+            nearbyEmptyCellTracker = new NearbyEmptyCellTracker(updatedState, this.allowedDistance, !dependsOnNearbyCellOrder());
         }
 
         Cell myMove = planMove();
@@ -78,5 +91,14 @@ public abstract class NearbyCellPlayer implements Player {
     }
 
     protected abstract Cell planMove();
+
+    /**
+     * Whether this player's moves depend on the iteration order of {@link #getEmptyCellsNearOccupied()}, as for
+     * players that take the first suitable cell. If not, the cells are kept in a structure that is cheaper to update
+     * and to pick from by index, and whose iteration order differs.
+     */
+    protected boolean dependsOnNearbyCellOrder() {
+        return true;
+    }
 
 }

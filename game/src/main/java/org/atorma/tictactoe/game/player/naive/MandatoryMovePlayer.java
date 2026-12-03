@@ -34,12 +34,12 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
 
             int col = sequence.getStart().getColumn() - 1;
             if (col >= 0 && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
 
             col = sequence.getEnd().getColumn() + 1;
             if (col < state.getBoardCols() && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
         }
 
@@ -48,12 +48,12 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
 
             int row = sequence.getStart().getRow() - 1;
             if (row >= 0 && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
 
             row = sequence.getEnd().getRow() + 1;
             if (row < state.getBoardRows() && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
         }
 
@@ -62,13 +62,13 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
             int row = sequence.getStart().getRow() - 1;
             int col = sequence.getStart().getColumn() - 1;
             if (row >= 0 && col >= 0 && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
 
             row = sequence.getEnd().getRow() + 1;
             col = sequence.getEnd().getColumn() + 1;
             if (row < state.getBoardRows() && col < state.getBoardCols() && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
         }
 
@@ -77,13 +77,13 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
             int row = sequence.getStart().getRow() - 1;
             int col = sequence.getStart().getColumn() + 1;
             if (row >= 0 && col < state.getBoardCols() && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
 
             row = sequence.getEnd().getRow() + 1;
             col = sequence.getEnd().getColumn() - 1;
             if (row < state.getBoardRows() && col >= 0 && state.getPiece(row, col) == null) {
-                candidates.add(new Cell(row, col));
+                candidates.add(Cell.of(row, col));
             }
         }
 

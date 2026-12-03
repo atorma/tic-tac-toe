@@ -5,7 +5,8 @@ import org.atorma.tictactoe.game.player.Player;
 import org.atorma.tictactoe.game.state.Cell;
 import org.atorma.tictactoe.game.state.Piece;
 
-import java.util.*;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class RandomNearbyPlayer extends NearbyCellPlayer implements Player {
     private Piece myPiece;
@@ -20,19 +21,19 @@ public class RandomNearbyPlayer extends NearbyCellPlayer implements Player {
 
     @Override
     protected Cell planMove() {
-        List<Cell> candidates;
-        if (getEmptyCellsNearOccupied().isEmpty()) {
-            candidates = currentState.getAllowedMoves();
-        } else {
-            candidates = new ArrayList<>(getEmptyCellsNearOccupied());
+        int numNearby = getNumEmptyCellsNearOccupied();
+        if (numNearby == 0) {
+            List<Cell> candidates = currentState.getAllowedMoves();
+            return candidates.isEmpty() ? null : Utils.pickRandom(candidates);
         }
+        // A uniformly random cell, as Utils.pickRandom(new ArrayList<>(getEmptyCellsNearOccupied())) but without the copy
+        return getEmptyCellNearOccupied(ThreadLocalRandom.current().nextInt(numNearby));
+    }
 
-        if (candidates.isEmpty()) {
-            return null;
-        } else {
-            Cell myMove = Utils.pickRandom(candidates);
-            return myMove;
-        }
+    /** Picks uniformly at random, so the order of the cells does not matter. */
+    @Override
+    protected boolean dependsOnNearbyCellOrder() {
+        return false;
     }
 
 

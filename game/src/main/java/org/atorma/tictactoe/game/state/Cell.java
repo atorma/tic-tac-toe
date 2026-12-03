@@ -20,6 +20,27 @@ public class Cell {
     }
 
 
+    private static final int CACHE_SIZE = 64;
+    private static final Cell[] CACHE = new Cell[CACHE_SIZE * CACHE_SIZE];
+    static {
+        for (int row = 0; row < CACHE_SIZE; row++) {
+            for (int column = 0; column < CACHE_SIZE; column++) {
+                CACHE[row * CACHE_SIZE + column] = new Cell(row, column);
+            }
+        }
+    }
+
+    /**
+     * Returns a cell equal to {@code new Cell(row, column)}, without allocating for small non-negative
+     * coordinates. Cells are immutable and compared with {@link #equals}, so shared instances can be used anywhere.
+     */
+    public static Cell of(int row, int column) {
+        if (row >= 0 && row < CACHE_SIZE && column >= 0 && column < CACHE_SIZE) {
+            return CACHE[row * CACHE_SIZE + column];
+        }
+        return new Cell(row, column);
+    }
+
     public int getColumn() {
         return this.column;
     }
