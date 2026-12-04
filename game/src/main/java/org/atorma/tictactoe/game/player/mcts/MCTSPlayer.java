@@ -30,12 +30,13 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Monte Carlo Tree Search using a reinforcement learning
- * type of approach to score moves.
- * <br>
+ * Monte Carlo Tree Search using a reinforcement learning type of approach to score moves.
+ * <p>
  * References
- * * Browne et al, A Survey of Monte Carlo Tree Search Methods, IEEE Transactions on Computational Intelligence and AI in Games, vol. 4, no. 1, March 2012
- * * <a href="https://en.wikipedia.org/wiki/Monte_Carlo_tree_search">Wikipedia</a>
+ * <ul>
+ * <li>Browne et al, A Survey of Monte Carlo Tree Search Methods, IEEE Transactions on Computational Intelligence and AI in Games, vol. 4, no. 1, March 2012</li>
+ * <li><a href="https://en.wikipedia.org/wiki/Monte_Carlo_tree_search">Wikipedia: Monte Carlo Tree Search</a>
+ * </ul>
  */
 public class MCTSPlayer implements Player, Configurable {
     private static final Logger LOGGER = LoggerFactory.getLogger(MCTSPlayer.class);
@@ -222,16 +223,19 @@ public class MCTSPlayer implements Player, Configurable {
         // Selection and expansion
         MoveNode selected = selectMctsMoveThreadSafe(startNodes);
 
-        // Simulation and back-propagation
+        // Simulation
         LOGGER.trace("{} starts simulating games", Thread.currentThread());
         List<Player> players = initSimulationPlayers();
+        MoveNode.SimulationResults results = selected.newSimulationResults();
         for (int i = 0; i < params.gamesPerRollout; i++) {
             if (!isThinkTimeLeft()) {
                 break;
             }
-            GameState simulatedEndState = simulateGame(selected, players);
-            propagateSimulationResult(selected, simulatedEndState);
+            results.add(simulateGame(selected, players));
         }
+
+        // Back-propagation of all the games at once, so that the tree is locked once per iteration
+        propagateSimulationResults(selected, results);
     }
 
     private MoveNode selectMctsMoveThreadSafe(List<MoveNode> startNodes) {
@@ -337,20 +341,20 @@ public class MCTSPlayer implements Player, Configurable {
         return simulator.run(maxSimulationTime, params.maxSimulatedGameTurns);
     }
 
-    private void propagateSimulationResult(MoveNode simulationStartNode, GameState simulatedEndState) {
+    private void propagateSimulationResults(MoveNode simulationStartNode, MoveNode.SimulationResults results) {
         long startTime = System.currentTimeMillis();
 
         if (numPlanningThreads > 1) {
             synchronized (this) {
-                simulationStartNode.propagateSimulatedResult(simulatedEndState);
+                simulationStartNode.propagateSimulatedResults(results);
             }
         } else {
-            simulationStartNode.propagateSimulatedResult(simulatedEndState);
+            simulationStartNode.propagateSimulatedResults(results);
         }
 
 
         long duration = System.currentTimeMillis() - startTime;
-        LOGGER.trace("{} done propagating results of game in {} ms", Thread.currentThread(), duration);
+        LOGGER.trace("{} done propagating results of games in {} ms", Thread.currentThread(), duration);
     }
 
 

@@ -389,25 +389,62 @@ public class MoveNode {
      * This updates the expected rewards of all the previous moves.
      */
     public void propagateSimulatedResult(GameState endState) {
-        Piece winner = endState.getWinner();
+        SimulationResults results = newSimulationResults();
+        results.add(endState);
+        propagateSimulatedResults(results);
+    }
 
-        Map<Piece, Double> rewards = new EnumMap<>(Piece.class);
-        rewards.put(Piece.X, root.rewardScheme.getReward(Piece.X, endState));
-        rewards.put(Piece.O, root.rewardScheme.getReward(Piece.O, endState));
+    /**
+     * Returns an empty collection of results for games simulated from this node.
+     */
+    public SimulationResults newSimulationResults() {
+        return new SimulationResults(root.rewardScheme);
+    }
 
+    /**
+     * Records the results of several simulated games that started from this node,
+     * updating the expected rewards of all the previous moves in one pass.
+     */
+    public void propagateSimulatedResults(SimulationResults results) {
         MoveNode current = this;
         while (current != null) {
-            if (winner != null) {
-                int updatedWins = current.wins.get(winner) + 1;
-                current.wins.put(winner, updatedWins);
+            for (Piece piece : Piece.values()) {
+                current.wins.put(piece, current.wins.get(piece) + results.wins.get(piece));
+                current.rewardSums.put(piece, current.rewardSums.get(piece) + results.rewardSums.get(piece));
             }
-
-            current.rewardSums.put(Piece.X, current.rewardSums.get(Piece.X) + rewards.get(Piece.X));
-            current.rewardSums.put(Piece.O, current.rewardSums.get(Piece.O) + rewards.get(Piece.O));
-
-            current.numPlays = current.numPlays + 1;
+            current.numPlays = current.numPlays + results.numPlays;
 
             current = current.parent;
+        }
+    }
+
+    /**
+     * Totals of simulated games, collected so that they can be propagated to the tree at once.
+     * <p/>
+     * Adding up rewards before propagating them gives the same sums as adding them to the
+     * nodes one game at a time, as long as the rewards are whole numbers, as they are in
+     * the reward schemes here.
+     */
+    public static class SimulationResults {
+        private final RewardScheme rewardScheme;
+        private final Map<Piece, Integer> wins = new EnumMap<>(Map.of(Piece.X, 0, Piece.O, 0));
+        private final Map<Piece, Double> rewardSums = new EnumMap<>(Map.of(Piece.X, 0.0, Piece.O, 0.0));
+        private int numPlays = 0;
+
+        private SimulationResults(RewardScheme rewardScheme) {
+            this.rewardScheme = rewardScheme;
+        }
+
+        /** Adds the result of a game that ended at state endState. */
+        public void add(GameState endState) {
+            Piece winner = endState.getWinner();
+            if (winner != null) {
+                wins.put(winner, wins.get(winner) + 1);
+            }
+            for (Piece piece : Piece.values()) {
+                rewardSums.put(piece, rewardSums.get(piece) + rewardScheme.getReward(piece, endState));
+            }
+            numPlays++;
         }
     }
 

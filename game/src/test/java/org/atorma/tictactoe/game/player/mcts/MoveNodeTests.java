@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -259,6 +260,89 @@ public class MoveNodeTests {
         assertEquals(1, grandChild1.getWins(Piece.X));
         assertEquals(0, grandChild1.getWins(Piece.O));
         assertEquals(2, grandChild1.getNumPlays());
+    }
+
+    @Test
+    public void propagating_results_together_gives_same_statistics_as_propagating_them_one_by_one() {
+        GameState crossWins = GameState.builder().setConnectHowMany(3).setBoard(new Piece[][]{
+                {Piece.X, Piece.O, Piece.O},
+                {Piece.O, Piece.X, Piece.O},
+                {null, Piece.X, Piece.X}
+        }).setNextPlayer(Piece.O).build();
+        GameState roundWins = GameState.builder().setConnectHowMany(3).setBoard(new Piece[][]{
+                {Piece.X, Piece.X, Piece.O},
+                {Piece.O, Piece.O, Piece.O},
+                {null, Piece.X, Piece.X}
+        }).setNextPlayer(Piece.X).build();
+        GameState tie = GameState.builder().setConnectHowMany(3).setBoard(new Piece[][]{
+                {Piece.X, Piece.X, Piece.O},
+                {Piece.O, Piece.O, Piece.X},
+                {Piece.X, Piece.O, Piece.X}
+        }).setNextPlayer(Piece.O).build();
+        // A simulation can also stop before the game ends (time or turn limit)
+        GameState unfinished = GameState.builder().setConnectHowMany(3).setBoard(new Piece[][]{
+                {Piece.X, Piece.X, null},
+                {null, Piece.O, null},
+                {null, null, null}
+        }).setNextPlayer(Piece.O).build();
+        assertNull(tie.getWinner());
+        assertTrue(tie.isAtEnd());
+        assertNull(unfinished.getWinner());
+        assertFalse(unfinished.isAtEnd());
+
+        List<GameState> endStates = List.of(crossWins, tie, crossWins, roundWins, unfinished, crossWins, tie);
+        int xWins = 3, oWins = 1;
+
+        // The sequence length scheme also rewards games that end without a winner
+        for (RewardScheme scheme : List.of(new WinLossDrawScheme(), new SequenceLengthDifferenceScheme(3))) {
+            GameState startingState = GameState.builder().setConnectHowMany(3).setBoard(new Piece[3][3]).setNextPlayer(Piece.X).build();
+
+            MoveNode oneByOneRoot = new MoveNode(startingState, null, scheme);
+            MoveNode oneByOneChild = oneByOneRoot.findMoveTo(new Cell(1, 1));
+            MoveNode oneByOneGrandChild = oneByOneChild.findMoveTo(new Cell(0, 0));
+            MoveNode oneByOneSibling = oneByOneRoot.findMoveTo(new Cell(0, 1));
+            for (GameState endState : endStates) {
+                oneByOneGrandChild.propagateSimulatedResult(endState);
+            }
+
+            MoveNode togetherRoot = new MoveNode(startingState, null, scheme);
+            MoveNode togetherChild = togetherRoot.findMoveTo(new Cell(1, 1));
+            MoveNode togetherGrandChild = togetherChild.findMoveTo(new Cell(0, 0));
+            MoveNode togetherSibling = togetherRoot.findMoveTo(new Cell(0, 1));
+            MoveNode.SimulationResults results = togetherGrandChild.newSimulationResults();
+            endStates.forEach(results::add);
+            togetherGrandChild.propagateSimulatedResults(results);
+
+            double xRewardSum = endStates.stream().mapToDouble(s -> scheme.getReward(Piece.X, s)).sum();
+            double oRewardSum = endStates.stream().mapToDouble(s -> scheme.getReward(Piece.O, s)).sum();
+
+            List<MoveNode> oneByOnePath = List.of(oneByOneRoot, oneByOneChild, oneByOneGrandChild);
+            List<MoveNode> togetherPath = List.of(togetherRoot, togetherChild, togetherGrandChild);
+            for (int i = 0; i < oneByOnePath.size(); i++) {
+                for (MoveNode node : List.of(oneByOnePath.get(i), togetherPath.get(i))) {
+                    assertEquals(endStates.size(), node.getNumPlays());
+                    assertEquals(xWins, node.getWins(Piece.X));
+                    assertEquals(oWins, node.getWins(Piece.O));
+                    assertEquals(xRewardSum / endStates.size(), node.getExpectedReward(Piece.X), 0);
+                    assertEquals(oRewardSum / endStates.size(), node.getExpectedReward(Piece.O), 0);
+                }
+            }
+            for (MoveNode sibling : List.of(oneByOneSibling, togetherSibling)) {
+                assertEquals(0, sibling.getNumPlays());
+                assertEquals(0, sibling.getWins(Piece.X));
+                assertEquals(0, sibling.getWins(Piece.O));
+                assertEquals(0, sibling.getExpectedReward(Piece.X), 0);
+                assertEquals(0, sibling.getExpectedReward(Piece.O), 0);
+            }
+
+            if (scheme instanceof WinLossDrawScheme) {
+                assertEquals(3 - 1, xRewardSum, 0);
+                assertEquals(1 - 3, oRewardSum, 0);
+            } else {
+                assertEquals(1, scheme.getReward(Piece.X, unfinished), 0);
+                assertEquals(-1, scheme.getReward(Piece.O, unfinished), 0);
+            }
+        }
     }
 
     @Test
