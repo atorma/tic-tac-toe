@@ -56,15 +56,18 @@ public abstract class NearbyCellPlayer implements Player {
 
         if (isContinuationOfMyLastMove(updatedState, numPiecesNow, opponentsLastMove)) {
             nearbyEmptyCellTracker.addOccupiedCell(updatedState, opponentsLastMove);
+            cellOccupied(updatedState, opponentsLastMove);
         } else {
             // New game, first move, or a state the tracker cannot be updated to with one move
             nearbyEmptyCellTracker = new NearbyEmptyCellTracker(updatedState, this.allowedDistance, !dependsOnNearbyCellOrder());
+            trackerRebuilt(updatedState);
         }
 
         Cell myMove = planMove();
 
         if (myMove != null) {
             nearbyEmptyCellTracker.addOccupiedCell(updatedState, myMove);
+            cellOccupied(updatedState, myMove);
             piecesAfterMyMove = numPiecesNow + 1;
         } else {
             // The move actually played is unknown to the tracker, so rebuild next time
@@ -91,6 +94,20 @@ public abstract class NearbyCellPlayer implements Player {
     }
 
     protected abstract Cell planMove();
+
+    /**
+     * Called when the nearby cells have been found from scratch in {@code state}, i.e. whenever this player cannot
+     * tell that the state follows from the previous one by known moves. Does nothing by default.
+     */
+    protected void trackerRebuilt(GameState state) {
+    }
+
+    /**
+     * Called when the nearby cells have been updated with a move to {@code cell}, either the opponent's move made
+     * in {@code state} or this player's own move about to be made in it. Does nothing by default.
+     */
+    protected void cellOccupied(GameState state, Cell cell) {
+    }
 
     /**
      * Whether this player's moves depend on the iteration order of {@link #getEmptyCellsNearOccupied()}, as for

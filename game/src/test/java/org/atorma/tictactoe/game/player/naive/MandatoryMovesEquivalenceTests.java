@@ -70,6 +70,28 @@ public class MandatoryMovesEquivalenceTests {
         }
     }
 
+    /** Lines of 2 to connect - 1 pieces, some broken or blocked, many at edges and corners. */
+    @Test
+    public void positions_with_threats() {
+        Random random = new Random(SEED + 4);
+        for (int[] config : new int[][]{{18, 5}, {7, 4}}) {
+            List<GameState> positions = new ArrayList<>();
+            while (positions.size() < 1500) {
+                GameState state = TestPositions.withThreats(config[0], config[1], random);
+                if (state != null) {
+                    positions.add(state);
+                }
+            }
+
+            var tiers = checkAll(config[0] + "x" + config[0] + " connect " + config[1] + " with threats", positions, random)
+                    .get(Candidates.NEARBY);
+
+            for (Tier tier : Tier.values()) {
+                assertTrue(tiers.get(tier) >= 20, "Too few positions with result " + tier + ": " + tiers);
+            }
+        }
+    }
+
     @Test
     public void connect_3_on_3x3_all_positions() {
         List<GameState> positions = TestPositions.allNonEndStates(3, 3);

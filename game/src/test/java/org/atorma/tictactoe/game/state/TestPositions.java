@@ -96,6 +96,79 @@ public final class TestPositions {
         return state.isAtEnd() ? null : state;
     }
 
+    /**
+     * A position rich in threats: a few random pieces plus several lines of 2 to at most {@code connect - 1} pieces of
+     * one side, some with a gap of one empty cell, some blocked at one end by the other side. Many lines start at an edge
+     * or a corner of the board, and many start near the previous line with the same side, so that lines cross.
+     * Some lines are pairs of {@code connect - 3} pieces meeting at an empty cell.
+     * The side to move is random. Returns null if the position has a winner.
+     */
+    public static GameState withThreats(int size, int connect, Random random) {
+        Piece[][] board = new Piece[size][size];
+        for (int i = random.nextInt(2 * size); i > 0; i--) {
+            board[random.nextInt(size)][random.nextInt(size)] = random.nextBoolean() ? Piece.X : Piece.O;
+        }
+        // Lines no longer than this, so that some positions have only short lines that can make wins in three turns
+        int longest = 2 + random.nextInt(Math.max(1, connect - 2));
+        Piece piece = Piece.X;
+        int r = 0;
+        int c = 0;
+        for (int line = 1 + random.nextInt(5); line > 0; line--) {
+            if (random.nextBoolean()) {
+                // Near the previous line, with the same side
+                r += random.nextInt(5) - 2;
+                c += random.nextInt(5) - 2;
+            } else {
+                piece = random.nextBoolean() ? Piece.X : Piece.O;
+                r = random.nextInt(size);
+                c = random.nextInt(size);
+                switch (random.nextInt(3)) {
+                    case 0 -> { r = random.nextBoolean() ? 0 : size - 1; c = random.nextBoolean() ? 0 : size - 1; }
+                    case 1 -> r = random.nextBoolean() ? 0 : size - 1;
+                    default -> c = random.nextBoolean() ? 0 : size - 1;
+                }
+            }
+            int[] step = {-1, 0, 1};
+            int dr = step[random.nextInt(3)];
+            int dc = dr == 0 ? (random.nextBoolean() ? 1 : -1) : step[random.nextInt(3)];
+            if (random.nextInt(3) == 0) {
+                // Two lines of connect - 3 pieces pointing at the empty cell (r, c), e.g. a win in three turns
+                int dr2 = dc;
+                int dc2 = -dr; // At right angles, or at 45 degrees below
+                if (random.nextBoolean()) {
+                    dr2 = Integer.signum(dr + dc);
+                    dc2 = Integer.signum(dc - dr);
+                }
+                for (int k = 1; k <= connect - 3; k++) {
+                    set(board, r + k * dr, c + k * dc, piece);
+                    set(board, r + k * dr2, c + k * dc2, piece);
+                }
+                set(board, r, c, null);
+                continue;
+            }
+            int pieces = 2 + random.nextInt(longest - 1);
+            int gap = random.nextInt(3) == 0 ? 1 + random.nextInt(pieces - 1) : -1;
+            if (random.nextInt(3) == 0) {
+                set(board, r - dr, c - dc, piece.other());
+            }
+            for (int k = 0; k < pieces + (gap > 0 ? 1 : 0); k++) {
+                set(board, r + k * dr, c + k * dc, k == gap ? null : piece);
+            }
+        }
+        GameState state = GameState.builder()
+                .setBoard(board)
+                .setConnectHowMany(connect)
+                .setNextPlayer(random.nextBoolean() ? Piece.X : Piece.O)
+                .build();
+        return state.getWinner() != null || state.isAtEnd() ? null : state;
+    }
+
+    private static void set(Piece[][] board, int row, int col, Piece piece) {
+        if (row >= 0 && row < board.length && col >= 0 && col < board[row].length) {
+            board[row][col] = piece;
+        }
+    }
+
     /** All states reachable from the empty board that are not at the end, each once. */
     public static List<GameState> allNonEndStates(int size, int connect) {
         List<GameState> result = new ArrayList<>();

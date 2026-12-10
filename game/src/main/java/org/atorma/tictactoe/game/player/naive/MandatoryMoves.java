@@ -5,6 +5,7 @@ import org.atorma.tictactoe.game.state.GameState;
 import org.atorma.tictactoe.game.state.Piece;
 import org.atorma.tictactoe.game.state.SequenceProbe;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
@@ -20,6 +21,9 @@ public final class MandatoryMoves {
     private static final int WIN_IN_ONE = 1;
     private static final int WIN_IN_TWO = 2;
     private static final int WIN_IN_THREE = 4;
+    // A cell's flags for both sides in one int: X's in the lowest bits, O's shifted left by O_SHIFT
+    private static final int X_MASK = WIN_IN_ONE | WIN_IN_TWO | WIN_IN_THREE;
+    private static final int O_SHIFT = 3;
 
     private MandatoryMoves() {
     }
@@ -48,16 +52,27 @@ public final class MandatoryMoves {
      *  a new mutable set of mandatory moves
      */
     public static Set<Cell> find(GameState state, Piece side, Collection<Cell> candidates) {
+        return find(state, side, candidates, null);
+    }
+
+    /**
+     * Same as {@link #find(GameState, Piece, Collection)}, but takes a candidate's classification from {@code cache}
+     * if it is there, and otherwise stores it there.
+     *
+     * @param cache
+     *  classifications from earlier searches, valid in {@code state}; null to classify every candidate
+     */
+    static Set<Cell> find(GameState state, Piece side, Collection<Cell> candidates, Cache cache) {
         if (side != state.getNextPlayer()) {
             throw new IllegalArgumentException("Side " + side + " is not the next player " + state.getNextPlayer());
         }
 
         var mandatoryMoves = new HashSet<Cell>();
         int connect = state.getConnectHowMany();
-        Piece opponent = side.other();
-        SequenceProbe probe = new SequenceProbe();
+        SequenceProbe xProbe = new SequenceProbe();
+        SequenceProbe oProbe = new SequenceProbe();
 
-        // Each candidate is probed at most once per side; later steps read the stored results
+        // Each candidate is classified once for both sides; later steps read the stored results
         // in the same candidate order.
         Cell[] cells = candidates.toArray(new Cell[0]);
         int[] mine = new int[cells.length];
@@ -65,7 +80,19 @@ public final class MandatoryMoves {
 
         // Can I win with one move?
         for (int i = 0; i < cells.length; i++) {
-            mine[i] = classify(state, cells[i], side, connect, probe);
+            int flags = cache == null ? Cache.UNKNOWN : cache.get(cells[i]);
+            if (flags == Cache.UNKNOWN) {
+                state.probe(cells[i].row, cells[i].column, Piece.X, xProbe);
+                state.probe(cells[i].row, cells[i].column, Piece.O, oProbe);
+                flags = classify(xProbe, connect) | classify(oProbe, connect) << O_SHIFT;
+                if (cache != null) {
+                    cache.put(cells[i], flags);
+                }
+            }
+            int xFlags = flags & X_MASK;
+            int oFlags = flags >> O_SHIFT;
+            mine[i] = side == Piece.X ? xFlags : oFlags;
+            theirs[i] = side == Piece.X ? oFlags : xFlags;
             if ((mine[i] & WIN_IN_ONE) != 0) {
                 mandatoryMoves.add(cells[i]);
                 return mandatoryMoves; // No point in looking further if victory is guaranteed
@@ -74,7 +101,6 @@ public final class MandatoryMoves {
 
         // Can my opponent win with one move? If yes, block the move.
         for (int i = 0; i < cells.length; i++) {
-            theirs[i] = classify(state, cells[i], opponent, connect, probe);
             if ((theirs[i] & WIN_IN_ONE) != 0) {
                 mandatoryMoves.add(cells[i]);
             }
@@ -130,7 +156,7 @@ public final class MandatoryMoves {
     }
 
     /**
-     * Classifies a move of {@code piece} to {@code cell} by the sequences crossing it afterwards:
+     * Classifies a probed move by the sequences crossing the cell afterwards:
      * <ul>
      *     <li>win in one: a sequence of at least {@code connect} pieces</li>
      *     <li>win in two: a sequence of at least {@code connect - 1} pieces with two free ends</li>
@@ -143,9 +169,7 @@ public final class MandatoryMoves {
      * all its empty neighbours, as returned by {@link MandatoryMovePlayer#getFreeSequenceEnds}. A sequence's free
      * ends are never the cell itself, so they are the same before and after the move.
      */
-    private static int classify(GameState state, Cell cell, Piece piece, int connect, SequenceProbe probe) {
-        state.probe(cell.row, cell.column, piece, probe);
-
+    private static int classify(SequenceProbe probe, int connect) {
         int flags = 0;
         int count1 = 0;
         int count2 = 0;
@@ -180,5 +204,57 @@ public final class MandatoryMoves {
             flags |= WIN_IN_THREE;
         }
         return flags;
+    }
+
+    /**
+     * Classifications of cells, kept between the searches of one player within one game. A stored classification
+     * is valid as long as no piece has been placed where the probe that produced it could have read it.
+     * <p>
+     * A probe reads, along each of its 8 directions, the probed side's pieces next to the cell and the cell after
+     * them. In a state that is not at the end, no side has {@code connect} pieces in a row, so the probe reads no
+     * cell farther than {@code connect} cells away. Therefore a piece placed at a cell can change the classifications
+     * of the cells on its four lines within {@code connect} cells, and of no others.
+     */
+    static final class Cache {
+        static final int UNKNOWN = -1;
+        // Row and column steps along the four lines through a cell
+        private static final int[][] LINES = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
+
+        // The flags of each board cell (see O_SHIFT), or UNKNOWN; indexed by row * cols + column
+        private int[] flags = new int[0];
+        private int cols;
+
+        /** Forgets all classifications and sizes the cache for the state's board. */
+        void clear(GameState state) {
+            int size = state.getBoardRows() * state.getBoardCols();
+            if (flags.length != size) {
+                flags = new int[size];
+            }
+            Arrays.fill(flags, UNKNOWN);
+            cols = state.getBoardCols();
+        }
+
+        /** Forgets the classifications that a piece placed at the cell can change. */
+        void cellOccupied(GameState state, Cell cell) {
+            int rows = state.getBoardRows();
+            int connect = state.getConnectHowMany();
+            for (int[] line : LINES) {
+                for (int k = -connect; k <= connect; k++) {
+                    int row = cell.row + k * line[0];
+                    int col = cell.column + k * line[1];
+                    if (row >= 0 && row < rows && col >= 0 && col < cols) {
+                        flags[row * cols + col] = UNKNOWN;
+                    }
+                }
+            }
+        }
+
+        int get(Cell cell) {
+            return flags[cell.row * cols + cell.column];
+        }
+
+        void put(Cell cell, int cellFlags) {
+            flags[cell.row * cols + cell.column] = cellFlags;
+        }
     }
 }

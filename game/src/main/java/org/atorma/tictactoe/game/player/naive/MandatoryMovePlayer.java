@@ -9,6 +9,9 @@ import java.util.*;
 
 public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
 
+    // Valid for the current game, kept up to date with the nearby cells. Package-private for tests.
+    final MandatoryMoves.Cache cache = new MandatoryMoves.Cache();
+
     public MandatoryMovePlayer(int nearbyCellDistance) {
         super(nearbyCellDistance);
     }
@@ -19,7 +22,17 @@ public abstract class MandatoryMovePlayer extends NearbyCellPlayer {
      * @see MandatoryMoves#find
      */
     protected Set<Cell> getMandatoryMoves() {
-        return MandatoryMoves.find(currentState, getPiece(), getEmptyCellsNearOccupied());
+        return MandatoryMoves.find(currentState, getPiece(), getEmptyCellsNearOccupied(), cache);
+    }
+
+    @Override
+    protected void trackerRebuilt(GameState state) {
+        cache.clear(state);
+    }
+
+    @Override
+    protected void cellOccupied(GameState state, Cell cell) {
+        cache.cellOccupied(state, cell);
     }
 
     protected List<Cell> getFreeSequenceEnds(GameState state, Sequence sequence) {
