@@ -34,6 +34,7 @@ public class JSONSerializationTests {
         assertEquals(params.maxThinkTimeIncludesSimulation, deserialized.maxThinkTimeIncludesSimulation);
         assertEquals(params.rewardScheme, deserialized.rewardScheme);
         assertEquals(params.searchRadius, deserialized.searchRadius);
+        assertEquals(params.forcedMovesInTree, deserialized.forcedMovesInTree);
         assertEquals(params.pruneSiblings, deserialized.pruneSiblings);
         assertEquals(params.pruneParent, deserialized.pruneParent);
         assertEquals(params.pruneDescendantLevelsGreaterThan, deserialized.pruneDescendantLevelsGreaterThan);

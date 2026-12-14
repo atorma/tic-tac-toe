@@ -63,6 +63,26 @@ public final class MandatoryMoves {
      *  classifications from earlier searches, valid in {@code state}; null to classify every candidate
      */
     static Set<Cell> find(GameState state, Piece side, Collection<Cell> candidates, Cache cache) {
+        return find(state, side, candidates, cache, false);
+    }
+
+    /**
+     * Returns only the mandatory moves that are forced in the strict sense, i.e. the result of the first three
+     * steps of {@link #find(GameState, Piece, Collection)}: a winning move, else all blocks of the opponent's
+     * win in one move, else a move after which {@code side} wins on her next turn. Any other move loses to (or is
+     * no better than) one of these, as long as {@code candidates} contains all empty cells next to occupied ones.
+     * <p>
+     * The later steps of {@code find} are heuristics (e.g. a threat can also be answered with a counter-threat),
+     * so they are left out here.
+     *
+     * @return
+     *  a new mutable set of forced moves, empty if there are none
+     */
+    public static Set<Cell> findForced(GameState state, Piece side, Collection<Cell> candidates) {
+        return find(state, side, candidates, null, true);
+    }
+
+    private static Set<Cell> find(GameState state, Piece side, Collection<Cell> candidates, Cache cache, boolean forcedOnly) {
         if (side != state.getNextPlayer()) {
             throw new IllegalArgumentException("Side " + side + " is not the next player " + state.getNextPlayer());
         }
@@ -117,6 +137,9 @@ public final class MandatoryMoves {
                 return mandatoryMoves; // No point in looking further if victory is guaranteed
             }
         }
+        if (forcedOnly) {
+            return mandatoryMoves;
+        }
 
         // Can my opponent make a sequence that will yield a victory in her next turn? If yes, block it.
         for (int i = 0; i < cells.length; i++) {
@@ -124,7 +147,7 @@ public final class MandatoryMoves {
                 mandatoryMoves.add(cells[i]);
             }
         }
-        if (!mandatoryMoves.isEmpty()) {
+        if (!mandatoryMoves.isEmpty() || forcedOnly) {
             return mandatoryMoves;
         }
 

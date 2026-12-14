@@ -47,6 +47,14 @@ public class MCTSParameters {
     public int searchRadius = 1;
 
     /**
+     * true: a tree node whose side to move can win at once, must block the opponent's win in one move,
+     * or can make a sequence that wins on her next turn, is expanded with those moves only.
+     *
+     * false: every node is expanded with all the moves within {@link #searchRadius}.
+     */
+    public boolean forcedMovesInTree = true;
+
+    /**
      * A scheme defining the players' reward when the game ends at some state, as well as
      * move exploration scores when searching moves.
      */
@@ -103,6 +111,7 @@ public class MCTSParameters {
                 .add("maxThinkTimeMillis=" + maxThinkTimeMillis)
                 .add("maxThinkTimeIncludesSimulation=" + maxThinkTimeIncludesSimulation)
                 .add("searchRadius=" + searchRadius)
+                .add("forcedMovesInTree=" + forcedMovesInTree)
                 .add("pruneSiblings=" + pruneSiblings)
                 .add("pruneParent=" + pruneParent)
                 .add("pruneDescendantLevelsGreaterThan=" + pruneDescendantLevelsGreaterThan)

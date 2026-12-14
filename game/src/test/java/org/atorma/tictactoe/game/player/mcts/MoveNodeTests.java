@@ -464,4 +464,138 @@ public class MoveNodeTests {
         assertEquals(rootNumChildren, root.getChildren().size());
         assertTrue(root.isFullyExpanded());
     }
+
+    private static GameState connect5(Piece nextPlayer, int[][] xs, int[][] os) {
+        Piece[][] board = new Piece[10][10];
+        for (int[] x : xs) board[x[0]][x[1]] = Piece.X;
+        for (int[] o : os) board[o[0]][o[1]] = Piece.O;
+        return GameState.builder().setConnectHowMany(5).setBoard(board).setNextPlayer(nextPlayer).build();
+    }
+
+    private static Set<Cell> expandAllAndGetMoves(MoveNode node) {
+        node.expandAll();
+        Set<Cell> moves = new HashSet<>();
+        node.getChildren().forEach(child -> moves.add(child.getMove()));
+        return moves;
+    }
+
+    private static final MoveFilter FORCED_NEARBY = new ForcedMovesFilter(new NearbyMovesFilter(1));
+
+    @Test
+    public void forced_moves_filter_expands_only_a_winning_move() {
+        // X has four in a row with both ends free, O has four too
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}, {4, 6}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}, {6, 6}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+
+        Set<Cell> moves = expandAllAndGetMoves(root);
+
+        assertEquals(1, moves.size());
+        Cell move = moves.iterator().next();
+        assertTrue(move.equals(new Cell(4, 2)) || move.equals(new Cell(4, 7)), move.toString());
+        assertTrue(root.getChildren().get(0).isEndState());
+    }
+
+    @Test
+    public void forced_moves_filter_expands_only_blocks_of_opponents_win_in_one() {
+        // O has four in a row with both ends free, X cannot win at once
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}, {2, 2}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}, {6, 6}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+
+        assertEquals(Set.of(new Cell(6, 2), new Cell(6, 7)), expandAllAndGetMoves(root));
+    }
+
+    @Test
+    public void forced_moves_filter_expands_only_a_move_that_wins_on_next_turn() {
+        // X has three in a row with two free cells at both ends, O has no four
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}},
+                new int[][] {{6, 3}, {6, 4}, {8, 8}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+
+        Set<Cell> moves = expandAllAndGetMoves(root);
+
+        assertEquals(1, moves.size());
+        Cell move = moves.iterator().next();
+        assertTrue(move.equals(new Cell(4, 2)) || move.equals(new Cell(4, 6)), move.toString());
+    }
+
+    @Test
+    public void forced_moves_filter_does_not_restrict_to_blocks_of_opponents_open_three() {
+        // O threatens to make an open four, which X may also answer with a counter-threat
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {1, 8}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}});
+        MoveFilter nearby = new NearbyMovesFilter(1);
+
+        Set<Cell> restricted = expandAllAndGetMoves(new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY));
+        Set<Cell> unrestricted = expandAllAndGetMoves(new MoveNode(state, null, new WinLossDrawScheme(), nearby));
+
+        assertEquals(unrestricted, restricted);
+        assertTrue(restricted.size() > 10);
+    }
+
+    @Test
+    public void forced_moves_filter_applies_to_child_nodes_and_same_moves_without_filter_are_unrestricted() {
+        // O makes an open four, after which X must block one of its ends
+        GameState state = connect5(Piece.O,
+                new int[][] {{4, 3}, {4, 4}, {2, 2}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}});
+        Cell makesOpenFour = new Cell(6, 6);
+
+        MoveNode child = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY).findMoveTo(makesOpenFour);
+        assertEquals(Set.of(new Cell(6, 2), new Cell(6, 7)), expandAllAndGetMoves(child));
+
+        MoveNode unrestrictedChild = new MoveNode(state, null, new WinLossDrawScheme(), new NearbyMovesFilter(1)).findMoveTo(makesOpenFour);
+        assertTrue(expandAllAndGetMoves(unrestrictedChild).size() > 10);
+    }
+
+    @Test
+    public void find_move_returns_a_move_that_ignores_forced_moves() {
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}, {2, 2}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}, {6, 6}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+        root.expandAll();
+
+        Cell notABlock = new Cell(4, 6);
+        MoveNode child = root.findMoveTo(notABlock);
+
+        assertNotNull(child);
+        assertEquals(notABlock, child.getMove());
+        assertEquals(3, root.getChildren().size());
+    }
+
+    @Test
+    public void forced_moves_are_the_same_after_restoring_tree_from_dto() {
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}, {2, 2}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}, {6, 6}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+        MoveNode block = root.findMoveTo(new Cell(6, 2)); // one block expanded, the other not; O then wins at (6, 7)
+
+        MoveNode restored = new MoveNode(root.toDTO());
+
+        assertEquals(1, restored.getChildren().size());
+        assertEquals(Set.of(new Cell(6, 2), new Cell(6, 7)), expandAllAndGetMoves(restored));
+        MoveNode restoredBlock = restored.findMoveTo(new Cell(6, 2));
+        assertEquals(Set.of(new Cell(6, 7)), expandAllAndGetMoves(restoredBlock));
+        assertEquals(Set.of(new Cell(6, 7)), expandAllAndGetMoves(block));
+    }
+
+    @Test
+    public void pruned_descendant_levels_are_expanded_again_with_the_filtered_moves() {
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}, {2, 2}},
+                new int[][] {{6, 3}, {6, 4}, {6, 5}, {6, 6}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+        root.expandAll();
+
+        root.pruneDescendantLevelsGreaterThan(0);
+
+        assertEquals(Set.of(new Cell(6, 2), new Cell(6, 7)), expandAllAndGetMoves(root));
+    }
 }

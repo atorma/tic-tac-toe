@@ -94,15 +94,11 @@ public class MCTSPlayerConcurrencyTests {
             assertTrue(node.getNumPlays() >= childPlays, "plays of " + node + " < sum over children");
 
             // Expanding the rest of the moves shows that children and unexpanded moves together are
-            // exactly the allowed moves that pass the filter, each once
+            // exactly the moves that the filter gives for the state (the forced moves if there are any,
+            // otherwise the allowed moves that pass the filter), each once
             node.expandAll();
             List<Cell> moves = node.getChildren().stream().map(MoveNode::getMove).toList();
-            Set<Cell> allowed = new HashSet<>();
-            for (Cell move : state.getAllowedMoves()) {
-                if (root.getMoveFilter().isAllowed(state, move)) {
-                    allowed.add(move);
-                }
-            }
+            Set<Cell> allowed = new HashSet<>(root.getMoveFilter().getMovesToExpand(state));
             assertEquals(moves.size(), new HashSet<>(moves).size(), "duplicate moves at " + node);
             assertEquals(allowed, new HashSet<>(moves), "moves at " + node);
         }

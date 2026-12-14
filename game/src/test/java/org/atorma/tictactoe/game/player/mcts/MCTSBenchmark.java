@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     <li>{@code benchmark.positions}: default {@code 10,30,60} (pieces on board)</li>
  *     <li>{@code benchmark.threads}: default {@code 1,all}</li>
  *     <li>{@code benchmark.thinkMillis}: default 5000 (matrix)</li>
+ *     <li>{@code benchmark.forcedMovesInTree}: default true (matrix, json)</li>
  *     <li>{@code benchmark.runs}: measured runs per case, default 3 (one extra warm-up run is discarded)</li>
  *     <li>{@code benchmark.json.strategies}, {@code benchmark.json.position} (30),
  *     {@code benchmark.json.thinkMillis} (5000), {@code benchmark.json.iterations} (20)</li>
@@ -611,6 +612,7 @@ public class MCTSBenchmark {
         MCTSParameters params = new MCTSParameters();
         params.simulationStrategy = strategy;
         params.gamesPerRollout = GAMES_PER_ROLLOUT.get(strategy);
+        params.forcedMovesInTree = Boolean.parseBoolean(System.getProperty("benchmark.forcedMovesInTree", "true"));
         return params;
     }
 

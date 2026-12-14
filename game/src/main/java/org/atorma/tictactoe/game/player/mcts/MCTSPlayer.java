@@ -111,7 +111,10 @@ public class MCTSPlayer implements Player, Configurable {
     @Override
     public Cell move(GameState updatedState, Cell opponentsLastMove) {
         if (lastMove == null) {
-            var moveFilter = params.searchRadius < Integer.MAX_VALUE ? new NearbyMovesFilter(params.searchRadius) : new AllMovesAllowedFilter();
+            MoveFilter moveFilter = params.searchRadius < Integer.MAX_VALUE ? new NearbyMovesFilter(params.searchRadius) : new AllMovesAllowedFilter();
+            if (params.forcedMovesInTree) {
+                moveFilter = new ForcedMovesFilter(moveFilter);
+            }
             lastMove = new MoveNode(updatedState, opponentsLastMove, params.rewardScheme, moveFilter);
             LOGGER.info("New game started! Simulation strategy {}.", params.simulationStrategy.toString().toLowerCase());
         } else {

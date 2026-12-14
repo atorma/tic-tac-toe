@@ -76,9 +76,7 @@ public class MoveNode {
         this.nextPlayer = gameState.getNextPlayer();
         this.children = new ArrayList<>();
         // sorted by rows then columns
-        this.unexpandedMoves = gameState.getAllowedMoves().stream()
-                .filter(m -> moveFilter.isAllowed(gameState, m))
-                .collect(Collectors.toList());
+        this.unexpandedMoves = moveFilter.getMovesToExpand(gameState);
     }
 
     public MoveNode(GameState gameState, Cell cell, RewardScheme rewardScheme) {
@@ -98,9 +96,7 @@ public class MoveNode {
         this.stateRef = new SoftReference<>(myState);
         this.children = new ArrayList<>();
         // sorted by rows then columns
-        this.unexpandedMoves = myState.getAllowedMoves().stream()
-                .filter(m -> getMoveFilter().isAllowed(myState, m))
-                .collect(Collectors.toList());
+        this.unexpandedMoves = getMoveFilter().getMovesToExpand(myState);
     }
 
     @JsonCreator
@@ -142,10 +138,8 @@ public class MoveNode {
         this.children = moveDTO.expandedChildren().stream()
                 .map(childId -> new MoveNode(treeDTO, childId, this, myState))
                 .collect(Collectors.toList());
-        this.unexpandedMoves = myState.getAllowedMoves().stream()
-                .filter(m -> getMoveFilter().isAllowed(myState, m))
-                .filter(c -> this.children.stream().noneMatch(n -> n.cell.equals(c)))
-                .collect(Collectors.toList());
+        this.unexpandedMoves = getMoveFilter().getMovesToExpand(myState);
+        this.unexpandedMoves.removeIf(c -> this.children.stream().anyMatch(n -> n.cell.equals(c)));
     }
 
     @JsonValue
@@ -504,7 +498,7 @@ public class MoveNode {
         if (currentLevel == targetLevel) {
             this.children.clear();
             this.unexpandedMoves.clear();
-            this.unexpandedMoves.addAll(getGameState().getAllowedMoves());
+            this.unexpandedMoves.addAll(getMoveFilter().getMovesToExpand(getGameState()));
         } else {
             for (MoveNode child : this.children) {
                 child.pruneDescendantsIfLevelEqualsTarget(currentLevel + 1, targetLevel);
