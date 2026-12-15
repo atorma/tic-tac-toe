@@ -598,4 +598,159 @@ public class MoveNodeTests {
 
         assertEquals(Set.of(new Cell(6, 2), new Cell(6, 7)), expandAllAndGetMoves(root));
     }
+
+    /** 3x3, connect 3, X to move: O wins at (0, 2) and at (2, 0), and X can take only one of them. */
+    private static GameState lostForX() {
+        Piece X = Piece.X, O = Piece.O;
+        Piece[][] board = {
+                {O, O, null},
+                {O, X, X},
+                {null, X, O}};
+        return GameState.builder().setConnectHowMany(3).setBoard(board).setNextPlayer(X).build();
+    }
+
+    @Test
+    public void finished_game_is_proven_for_its_winner_and_so_is_the_move_that_allows_it() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        assertNull(root.getProvenWinner());
+
+        MoveNode xMove = root.findMoveTo(new Cell(0, 2));
+        assertFalse(xMove.isProven());
+        MoveNode oWins = xMove.findMoveTo(new Cell(2, 0));
+
+        assertTrue(oWins.isEndState());
+        assertEquals(Piece.O, oWins.getProvenWinner());
+        assertEquals(Piece.O, xMove.getProvenWinner()); // O, to move, has a winning move
+        assertSame(oWins, xMove.getProofMove());
+        assertFalse(root.isProven()); // X's other move has not been looked at
+    }
+
+    @Test
+    public void node_is_proven_lost_when_all_its_moves_are_proven_lost() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        root.findMoveTo(new Cell(0, 2)).findMoveTo(new Cell(2, 0));
+        assertFalse(root.isProven());
+
+        MoveNode otherMove = root.findMoveTo(new Cell(2, 0));
+        assertFalse(root.isProven());
+        otherMove.findMoveTo(new Cell(0, 2));
+
+        assertEquals(Piece.O, root.getProvenWinner());
+        assertNotNull(root.getProofMove());
+    }
+
+    @Test
+    public void node_is_not_proven_lost_when_filter_leaves_out_moves_that_are_not_known_to_lose() {
+        // Only (0, 2) may be expanded for X: it loses, but that tells nothing about (2, 0)
+        MoveFilter onlyOneMoveForX = (state, move) -> state.getNextPlayer() == Piece.O || move.equals(new Cell(0, 2));
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme(), onlyOneMoveForX);
+
+        root.expandAll();
+        assertEquals(1, root.getChildren().size());
+        root.getChildren().get(0).expandAll();
+
+        assertEquals(Piece.O, root.getChildren().get(0).getProvenWinner());
+        assertTrue(root.isFullyExpanded());
+        assertFalse(root.isProven());
+    }
+
+    @Test
+    public void node_is_not_proven_lost_by_its_only_child_left_after_pruning_siblings() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        root.expandAll();
+        MoveNode played = root.findMoveTo(new Cell(0, 2));
+        played.pruneOtherBranchesOnPathToRoot();
+
+        played.expandAll();
+
+        assertEquals(Piece.O, played.getProvenWinner());
+        assertEquals(1, root.getChildren().size());
+        assertFalse(root.isProven());
+    }
+
+    @Test
+    public void open_four_is_proven_to_win_when_both_blocks_are_proven_to_lose() {
+        // X makes an open four (the only move expanded), O must block one end, X wins at the other
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}},
+                new int[][] {{6, 3}, {6, 4}, {8, 8}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), FORCED_NEARBY);
+        root.expandAll();
+        MoveNode openFour = root.getChildren().get(0);
+        openFour.expandAll();
+        assertEquals(2, openFour.getChildren().size());
+        MoveNode block1 = openFour.getChildren().get(0);
+        MoveNode block2 = openFour.getChildren().get(1);
+
+        block1.expandAll();
+        assertEquals(Piece.X, block1.getProvenWinner());
+        assertFalse(openFour.isProven());
+        assertFalse(root.isProven());
+
+        block2.expandAll();
+        assertEquals(Piece.X, block2.getProvenWinner());
+        assertEquals(Piece.X, openFour.getProvenWinner()); // the blocks are all that O needs to consider
+        assertEquals(Piece.X, root.getProvenWinner());
+        assertSame(openFour, root.getProofMove());
+    }
+
+    @Test
+    public void all_nearby_moves_losing_does_not_prove_a_loss_without_forced_moves() {
+        // Same line of play, but without the forced moves filter
+        GameState state = connect5(Piece.X,
+                new int[][] {{4, 3}, {4, 4}, {4, 5}},
+                new int[][] {{6, 3}, {6, 4}, {8, 8}});
+        MoveNode root = new MoveNode(state, null, new WinLossDrawScheme(), new NearbyMovesFilter(1));
+        MoveNode openFour = root.findMoveTo(new Cell(4, 6));
+        openFour.expandAll();
+        for (MoveNode reply : openFour.getChildren()) {
+            reply.expandAll();
+        }
+
+        // Every nearby reply of O loses at once, but the nearby moves are not all the moves
+        assertTrue(openFour.getChildren().stream().allMatch(reply -> reply.getProvenWinner() == Piece.X));
+        assertFalse(openFour.isProven());
+        assertFalse(root.isProven());
+    }
+
+    @Test
+    public void unproven_exploratory_moves_leave_out_proven_moves_if_there_are_others() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        MoveNode proven = root.findMoveTo(new Cell(0, 2));
+        proven.findMoveTo(new Cell(2, 0));
+        MoveNode unproven = root.findMoveTo(new Cell(2, 0));
+
+        assertEquals(List.of(unproven), root.getBestUnprovenExploratoryMoves());
+
+        unproven.findMoveTo(new Cell(0, 2));
+        assertEquals(2, root.getBestUnprovenExploratoryMoves().size()); // all proven: same as without proofs
+    }
+
+    @Test
+    public void proofs_are_the_same_after_restoring_tree_from_dto() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        root.findMoveTo(new Cell(0, 2)).findMoveTo(new Cell(2, 0));
+        root.findMoveTo(new Cell(2, 0)).findMoveTo(new Cell(0, 2));
+
+        MoveNode restored = new MoveNode(root.toDTO());
+
+        assertEquals(Piece.O, restored.getProvenWinner());
+        MoveNode xMove = restored.findMoveTo(new Cell(0, 2));
+        assertEquals(Piece.O, xMove.getProvenWinner());
+        assertEquals(Piece.O, xMove.findMoveTo(new Cell(2, 0)).getProvenWinner());
+        assertNotNull(restored.getProofMove());
+    }
+
+    @Test
+    public void pruning_descendant_levels_removes_the_proofs_that_were_in_them() {
+        MoveNode root = new MoveNode(lostForX(), null, new WinLossDrawScheme());
+        root.findMoveTo(new Cell(0, 2)).findMoveTo(new Cell(2, 0));
+        root.findMoveTo(new Cell(2, 0)).findMoveTo(new Cell(0, 2));
+        assertTrue(root.isProven());
+
+        root.pruneDescendantLevelsGreaterThan(1);
+
+        assertFalse(root.isProven());
+        assertTrue(root.getChildren().stream().noneMatch(MoveNode::isProven));
+    }
 }

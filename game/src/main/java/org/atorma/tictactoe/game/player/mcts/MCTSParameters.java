@@ -55,6 +55,15 @@ public class MCTSParameters {
     public boolean forcedMovesInTree = true;
 
     /**
+     * true: wins that the search tree proves (see {@link MoveNode#getProvenWinner()}) are used. The search
+     * does not go on simulating games from proven moves, planning ends when the outcome is proven, a move
+     * proven to win is played, and a move proven to lose is avoided if there is another.
+     *
+     * false: moves are searched and chosen by the simulated games' statistics only.
+     */
+    public boolean useProvenResults = true;
+
+    /**
      * A scheme defining the players' reward when the game ends at some state, as well as
      * move exploration scores when searching moves.
      */
@@ -112,6 +121,7 @@ public class MCTSParameters {
                 .add("maxThinkTimeIncludesSimulation=" + maxThinkTimeIncludesSimulation)
                 .add("searchRadius=" + searchRadius)
                 .add("forcedMovesInTree=" + forcedMovesInTree)
+                .add("useProvenResults=" + useProvenResults)
                 .add("pruneSiblings=" + pruneSiblings)
                 .add("pruneParent=" + pruneParent)
                 .add("pruneDescendantLevelsGreaterThan=" + pruneDescendantLevelsGreaterThan)

@@ -17,6 +17,8 @@ public record MoveNodeDTO(
         Map<Piece, Integer> wins,
         Map<Piece, Double> rewardSums,
         int numPlays,
+        /** The side proven to win from this node, null if not proven (also in JSON written before proofs existed) */
+        Piece provenWinner,
 
         RewardScheme rewardScheme,
         MoveFilter moveFilter,

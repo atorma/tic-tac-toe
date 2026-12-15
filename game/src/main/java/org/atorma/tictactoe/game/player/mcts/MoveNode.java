@@ -43,6 +43,12 @@ public class MoveNode {
     private final Map<Piece, Double> rewardSums = new EnumMap<>(Piece.class);
     private int numPlays = 0;
 
+    // The side that wins from this node whatever the other side does, null if not known. Written only while
+    // the tree is locked for selection; volatile so that the planning threads can poll it without the lock.
+    private volatile Piece provenWinner;
+    // True for a past move whose alternatives were pruned: its children no longer tell if all moves lose
+    private boolean siblingsPruned;
+
     private MoveNode root;
     /* Stored in root only */
     private RewardScheme rewardScheme;
@@ -73,6 +79,7 @@ public class MoveNode {
         this.id = UUID.randomUUID().toString();
         this.cell = cell;
         this.isEndState = gameState.isAtEnd();
+        this.provenWinner = gameState.getWinner();
         this.nextPlayer = gameState.getNextPlayer();
         this.children = new ArrayList<>();
         // sorted by rows then columns
@@ -92,6 +99,7 @@ public class MoveNode {
         this.id = UUID.randomUUID().toString();
         this.cell = cell;
         this.isEndState = myState.isAtEnd();
+        this.provenWinner = myState.getWinner();
         this.nextPlayer = myState.getNextPlayer();
         this.stateRef = new SoftReference<>(myState);
         this.children = new ArrayList<>();
@@ -138,6 +146,7 @@ public class MoveNode {
         this.children = moveDTO.expandedChildren().stream()
                 .map(childId -> new MoveNode(treeDTO, childId, this, myState))
                 .collect(Collectors.toList());
+        this.provenWinner = this.isEndState ? myState.getWinner() : moveDTO.provenWinner();
         this.unexpandedMoves = getMoveFilter().getMovesToExpand(myState);
         this.unexpandedMoves.removeIf(c -> this.children.stream().anyMatch(n -> n.cell.equals(c)));
     }
@@ -158,6 +167,7 @@ public class MoveNode {
                     moveNode.wins,
                     moveNode.rewardSums,
                     moveNode.numPlays,
+                    moveNode.provenWinner,
                     moveNode.id.equals(this.id) ? this.root.rewardScheme : null,
                     moveNode.id.equals(this.id) ? this.root.moveFilter : null,
                     moveNode.id.equals(this.id) ? this.root.rootState : null
@@ -286,6 +296,9 @@ public class MoveNode {
     private MoveNode addChild(Cell move) {
         MoveNode child = new MoveNode(this, move);
         this.children.add(child);
+        if (child.provenWinner != null) {
+            child.propagateProof();
+        }
         return child;
     }
 
@@ -354,6 +367,94 @@ public class MoveNode {
         }
 
         return Utils.max(children, c -> c.getExplorationScore(this.nextPlayer));
+    }
+
+    /**
+     * As {@link #getBestExploratoryMoves()}, but only among the children whose result is not proven,
+     * if there are any: simulating more games from a proven move tells nothing new.
+     */
+    public List<MoveNode> getBestUnprovenExploratoryMoves() throws IllegalStateException {
+        List<MoveNode> unproven = new ArrayList<>(children.size());
+        for (MoveNode child : children) {
+            if (child.provenWinner == null) {
+                unproven.add(child);
+            }
+        }
+        if (unproven.isEmpty()) {
+            return getBestExploratoryMoves();
+        }
+        return Utils.max(unproven, c -> c.getExplorationScore(this.nextPlayer));
+    }
+
+    /**
+     * The side that wins the game from this node whatever the other side does, or null if that is not known.
+     * <p>
+     * A win is proven by the rules of the game alone: a node where the game has ended with a winner is proven,
+     * a node with a child proven for its side to move is proven for her, and a node whose every move is proven
+     * for the other side is proven for the other side. The last rule is applied only when the node's moves are
+     * {@link MoveFilter#isExhaustive exhaustive}, so that no defence is overlooked. Draws are not proven.
+     */
+    public Piece getProvenWinner() {
+        return provenWinner;
+    }
+
+    public boolean isProven() {
+        return provenWinner != null;
+    }
+
+    /**
+     * A next move on a line that shows why this node is proven: a move that is proven for the winner.
+     * Prefers a move that ends the game.
+     *
+     * @return null if this node is not proven, or the game has ended, or the children have been pruned
+     */
+    public MoveNode getProofMove() {
+        Piece winner = provenWinner;
+        MoveNode proofMove = null;
+        for (MoveNode child : children) {
+            if (child.provenWinner == winner && winner != null) {
+                if (child.isEndState) {
+                    return child;
+                }
+                if (proofMove == null) {
+                    proofMove = child;
+                }
+            }
+        }
+        return proofMove;
+    }
+
+    /** Called when this node has become proven: proves its ancestors as far as that follows. */
+    private void propagateProof() {
+        MoveNode node = this.parent;
+        while (node != null && node.provenWinner == null) {
+            Piece winner = node.proofFromChildren();
+            if (winner == null) {
+                break;
+            }
+            node.provenWinner = winner;
+            node = node.parent;
+        }
+    }
+
+    private Piece proofFromChildren() {
+        if (isEndState || children.isEmpty()) {
+            return null;
+        }
+        boolean allMovesLose = true;
+        for (MoveNode child : children) {
+            if (child.provenWinner == nextPlayer) {
+                return nextPlayer; // one winning move is enough
+            }
+            if (child.provenWinner == null) {
+                allMovesLose = false;
+            }
+        }
+        if (allMovesLose && unexpandedMoves.isEmpty() && !siblingsPruned
+                && getMoveFilter().isExhaustive(getGameState())) {
+            return nextPlayer.other();
+        }
+        return null;
     }
 
     public double getExplorationScore(Piece player) {
@@ -477,6 +578,7 @@ public class MoveNode {
         while (parent != null) {
             parent.children.clear();
             parent.children.add(child);
+            parent.siblingsPruned = true;
             child = parent;
             parent = parent.parent;
         }
@@ -503,6 +605,10 @@ public class MoveNode {
             for (MoveNode child : this.children) {
                 child.pruneDescendantsIfLevelEqualsTarget(currentLevel + 1, targetLevel);
             }
+        }
+        // A proof must stay visible in the children that are left, so that it can be followed
+        if (!isEndState) {
+            this.provenWinner = proofFromChildren();
         }
     }
 
@@ -541,6 +647,9 @@ public class MoveNode {
         sb.append(player).append(" E[r]: ").append(Utils.round(getExpectedReward(player), 3));
         sb.append(", ");
         sb.append(player).append(" wins: ").append(getWins(player)).append(" out of ").append(getNumPlays());
+        if (provenWinner != null) {
+            sb.append(", proven win for ").append(provenWinner);
+        }
         sb.append("}");
         return sb.toString();
     }

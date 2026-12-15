@@ -17,6 +17,9 @@ import java.util.Set;
  * The forced moves are looked for among the moves the wrapped filter lets through. Which single moves
  * are allowed is still decided by the wrapped filter alone, so a move that ignores a forced one remains
  * a legal move for an opponent to play.
+ * <p>
+ * The wrapped filter must let through every empty cell next to an occupied one. Then the forced moves
+ * are {@link #isExhaustive exhaustive}: a win, all the blocks of a win, or a move that wins next turn.
  */
 public class ForcedMovesFilter implements MoveFilter {
     @JsonProperty("filter")
@@ -43,5 +46,17 @@ public class ForcedMovesFilter implements MoveFilter {
             moves.retainAll(forced); // keeps the order of the moves
         }
         return moves;
+    }
+
+    @Override
+    public boolean isExhaustive(GameState gameState) {
+        if (gameState.isAtEnd()) {
+            return true;
+        }
+        List<Cell> moves = filter.getMovesToExpand(gameState);
+        if (!moves.isEmpty() && !MandatoryMoves.findForced(gameState, gameState.getNextPlayer(), moves).isEmpty()) {
+            return true;
+        }
+        return filter.isExhaustive(gameState);
     }
 }

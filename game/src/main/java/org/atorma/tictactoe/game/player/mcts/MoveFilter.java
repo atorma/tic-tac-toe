@@ -40,4 +40,15 @@ public interface MoveFilter {
         return moves;
     }
 
+    /**
+     * Tells if the moves this filter gives for the state are all that the side to move needs to consider:
+     * true only if every move of the game that is left out is known to be no better for her than the best
+     * of those given. Then, if all the given moves lose, the state is lost.
+     * <p>
+     * By default true only if no allowed move is left out.
+     */
+    default boolean isExhaustive(GameState gameState) {
+        return getMovesToExpand(gameState).size() == gameState.getAllowedMoves().size();
+    }
+
 }

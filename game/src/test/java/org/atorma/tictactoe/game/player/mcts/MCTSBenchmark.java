@@ -38,6 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *     <li>{@code benchmark.threads}: default {@code 1,all}</li>
  *     <li>{@code benchmark.thinkMillis}: default 5000 (matrix)</li>
  *     <li>{@code benchmark.forcedMovesInTree}: default true (matrix, json)</li>
+ *     <li>{@code benchmark.useProvenResults}: default true (matrix, json); planning then ends before the think
+ *     time when the outcome is proven, so compare wall times too</li>
  *     <li>{@code benchmark.runs}: measured runs per case, default 3 (one extra warm-up run is discarded)</li>
  *     <li>{@code benchmark.json.strategies}, {@code benchmark.json.position} (30),
  *     {@code benchmark.json.thinkMillis} (5000), {@code benchmark.json.iterations} (20)</li>
@@ -613,6 +615,7 @@ public class MCTSBenchmark {
         params.simulationStrategy = strategy;
         params.gamesPerRollout = GAMES_PER_ROLLOUT.get(strategy);
         params.forcedMovesInTree = Boolean.parseBoolean(System.getProperty("benchmark.forcedMovesInTree", "true"));
+        params.useProvenResults = Boolean.parseBoolean(System.getProperty("benchmark.useProvenResults", "true"));
         return params;
     }
 

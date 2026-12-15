@@ -55,6 +55,8 @@ public class MCTSPlayer implements Player, Configurable {
     private final AtomicInteger planningRollouts = new AtomicInteger();
     private int numPlanningThreads;
     private ExecutorService workerPool;
+    // Set during planning when every next move is proven, so that there is nothing left to find out
+    private volatile boolean allMovesProven;
 
     public MCTSPlayer() {
         this(DEFAULT_PARAMS);
@@ -178,10 +180,11 @@ public class MCTSPlayer implements Player, Configurable {
         final List<MoveNode> rolloutStartMoves = isMandatoryMove ? mandatoryMoveNodes : List.of(lastMove);
 
         planningRollouts.set(0);
+        allMovesProven = false;
         List<Future> results = new ArrayList<>();
         for (int i = 0; i < numPlanningThreads; i++) {
             Runnable task = () -> {
-                while (isThinkTimeLeft() && planningRollouts.get() < params.maxRolloutsNum) {
+                while (isThinkTimeLeft() && planningRollouts.get() < params.maxRolloutsNum && !isOutcomeProven()) {
                     planningRollouts.incrementAndGet();
                     runMctsIteration(rolloutStartMoves);
                 }
@@ -201,15 +204,7 @@ public class MCTSPlayer implements Player, Configurable {
             }
         }
 
-        MoveNode bestMove;
-        if (mandatoryMoveNodes.size() == 1) {
-            bestMove = mandatoryMoveNodes.getFirst();
-        } else if (isMandatoryMove) {
-            bestMove = selectNextMoveBasedOnExpectedReward(
-                    Utils.max(mandatoryMoveNodes, node -> node.getExpectedReward(mySide)));
-        } else {
-            bestMove = selectNextMoveBasedOnExpectedReward(lastMove.getBestMoves());
-        }
+        MoveNode bestMove = chooseMove(mandatoryMoveNodes);
 
         LOGGER.info("{} rollouts in {} ms", planningRollouts, System.currentTimeMillis() - planningStartTime);
         LOGGER.info("Chose {} {}", isMandatoryMove ? "mandatory" : "MCTS", bestMove.printStatsFor(mySide));
@@ -217,6 +212,58 @@ public class MCTSPlayer implements Player, Configurable {
         return bestMove;
     }
 
+
+    /**
+     * True when more searching cannot change the move to play: the state I move from is proven
+     * (I have a move proven to win, or all my moves are proven to lose), or every next move is proven.
+     */
+    private boolean isOutcomeProven() {
+        return params.useProvenResults && (lastMove.isProven() || allMovesProven);
+    }
+
+    /**
+     * Chooses the move to play after the search.
+     *
+     * @param mandatoryMoveNodes
+     *  the moves the search was restricted to, empty if it was not restricted
+     */
+    private MoveNode chooseMove(List<MoveNode> mandatoryMoveNodes) {
+        List<MoveNode> candidates = mandatoryMoveNodes.isEmpty() ? lastMove.getChildren() : mandatoryMoveNodes;
+
+        if (params.useProvenResults) {
+            // A move proven to win is played even if it is not among the mandatory moves, which are partly heuristic
+            if (lastMove.getProvenWinner() == mySide && lastMove.getProofMove() != null) {
+                return lastMove.getProofMove();
+            }
+            // A move proven to lose is not played if there is another: first another mandatory move,
+            // then any other move that the search has looked at
+            List<MoveNode> notLost = getMovesNotProvenLost(candidates);
+            if (notLost.isEmpty() && !mandatoryMoveNodes.isEmpty()) {
+                notLost = getMovesNotProvenLost(lastMove.getChildren());
+            }
+            if (!notLost.isEmpty()) {
+                candidates = notLost;
+            }
+        }
+
+        if (candidates.isEmpty()) {
+            throw new IllegalStateException("No moves to choose from");
+        }
+        if (candidates.size() == 1) {
+            return candidates.getFirst();
+        }
+        return selectNextMoveBasedOnExpectedReward(Utils.max(candidates, node -> node.getExpectedReward(mySide)));
+    }
+
+    private List<MoveNode> getMovesNotProvenLost(List<MoveNode> moves) {
+        List<MoveNode> notLost = new ArrayList<>();
+        for (MoveNode move : moves) {
+            if (move.getProvenWinner() != mySide.other()) {
+                notLost.add(move);
+            }
+        }
+        return notLost;
+    }
 
     private boolean isThinkTimeLeft() {
         return (System.currentTimeMillis() - planningStartTime) < params.maxThinkTimeMillis;
@@ -260,10 +307,37 @@ public class MCTSPlayer implements Player, Configurable {
      * (sibling nodes), in the same way as selection chooses among the children of a node.
      */
     private MoveNode selectStartNode(List<MoveNode> startNodes) {
+        if (params.useProvenResults) {
+            return selectUnprovenStartNode(startNodes);
+        }
         if (startNodes.size() == 1) {
             return startNodes.getFirst();
         }
         return Utils.pickRandom(Utils.max(startNodes, node -> node.getExplorationScore(mySide)));
+    }
+
+    /**
+     * As {@link #selectStartNode}, but leaves out the start nodes whose result is proven. If all of them
+     * are proven, the search widens to all my next moves: mandatory moves are partly heuristic, so when
+     * they all lose, another move may not.
+     */
+    private MoveNode selectUnprovenStartNode(List<MoveNode> startNodes) {
+        List<MoveNode> unproven = new ArrayList<>(startNodes.size());
+        for (MoveNode node : startNodes) {
+            if (!node.isProven()) {
+                unproven.add(node);
+            }
+        }
+        if (unproven.isEmpty() || unproven.getFirst() == lastMove) {
+            if (lastMove.isFullyExpanded() && lastMove.getChildren().stream().allMatch(MoveNode::isProven)) {
+                allMovesProven = true;
+            }
+            return lastMove;
+        }
+        if (unproven.size() == 1) {
+            return unproven.getFirst();
+        }
+        return Utils.pickRandom(Utils.max(unproven, node -> node.getExplorationScore(mySide)));
     }
 
     /**
@@ -282,12 +356,24 @@ public class MCTSPlayer implements Player, Configurable {
         MoveNode moveNode = startNode;
 
         while (!moveNode.isEndState()) {
+            if (params.useProvenResults && moveNode.isProven()) {
+                // Nothing to find out below a proven node: follow the proof to the end of the game,
+                // whose result is then recorded as from any finished game
+                MoveNode proofMove = moveNode.getProofMove();
+                if (proofMove == null) {
+                    return moveNode;
+                }
+                moveNode = proofMove;
+                continue;
+            }
             MoveNode child = moveNode.expandRandom();
             if (child != null) { // not yet fully expanded in nearby cells
                 return child;
             } else { // all children visited at least once, now continue to searching in the most promising branch
                 if (!moveNode.getChildren().isEmpty()) {
-                    moveNode = Utils.pickRandom(moveNode.getBestExploratoryMoves());
+                    moveNode = Utils.pickRandom(params.useProvenResults
+                            ? moveNode.getBestUnprovenExploratoryMoves()
+                            : moveNode.getBestExploratoryMoves());
                 }
             }
         }
