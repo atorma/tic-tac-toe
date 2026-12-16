@@ -40,7 +40,7 @@ public class NaivePlayer extends MandatoryMovePlayer implements Player {
     private Optional<Cell> getMandatoryMove() {
         var moves = this.getMandatoryMoves();
         if (!moves.isEmpty()) {
-            return Optional.of(moves.iterator().next());
+            return Optional.of(Utils.pickRandom(moves.stream().toList()));
         } else {
             return Optional.empty();
         }
