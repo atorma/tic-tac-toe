@@ -41,6 +41,7 @@ public class InMemoryPlayerRegistry implements PlayerRegistry {
         randomNearbyParams.simulationStrategy = MCTSParameters.SimulationStrategy.RANDOM_NEARBY;
         randomNearbyParams.gamesPerRollout = parseEnvVarAsInt("MCTS_RANDOM_NEARBY_GAMES_PER_ROLLOUT", 50);
         randomNearbyParams.pruneDescendantLevelsGreaterThan = parseEnvVarAsInt("MCTS_MAX_DESCENDANT_LEVEL", Integer.MAX_VALUE);
+        randomNearbyParams.searchRadius = 2;
         addPlayerInfo("MCTS random nearby", PlayerInfo.Type.AI, MCTSPlayer.class, randomNearbyParams);
 
         MCTSParameters uniformRandomParams = new MCTSParameters();
